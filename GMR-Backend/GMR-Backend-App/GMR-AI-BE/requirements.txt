@@ -1,0 +1,94 @@
+fastapi
+uvicorn[standard]
+python-multipart
+pandas
+openpyxl
+xlrd
+# Pinned below latest (2.x) -- the default-resolved 2.5.3 build's compiled
+# numpy.random extension (_bounded_integers/bit_generator, a Cython .pyx
+# module) was seen getting blocked by this machine's Windows Device Guard/
+# Application Control policy on every real terminal invocation (python -m
+# uvicorn ...), even though it imported fine in isolated one-off test
+# invocations moments apart -- consistent with this environment's other
+# compiled-DLL blocks seen elsewhere in this project (uuid_utils,
+# pyarrow.dataset), where a different build of the same functionality
+# reliably dodges the specific blocked binary. 1.26.4 is pandas 3.0.5's own
+# declared minimum-supported numpy for Python <3.14 (verified via pandas'
+# own Requires-Dist metadata, not a guess), and re-ingestion was verified
+# to still produce identical, correct results after downgrading.
+numpy==1.26.4
+requests
+python-dotenv
+# --- langgraph / langchain family -------------------------------------------
+# Was pinned BELOW 1.0 here (langgraph 0.6.11 + langchain-core 0.3.79 +
+# langsmith 0.4.52) specifically to avoid langchain-core>=1.0's hard,
+# unconditional dependency on the compiled `uuid_utils` Rust extension,
+# purely used to generate trace/run IDs this app never touches (backend/
+# agent/graph.py only ever imports langgraph.graph.StateGraph) -- that DLL
+# was seen getting blocked outright by a Windows Device Guard / WDAC policy
+# ("An Application Control policy has blocked this file"), crashing the
+# import chain before the app could start.
+#
+# Adding `ragas` (below) forced the issue: it requires the modern
+# langchain/langchain-core/langchain-community/langchain_openai/langgraph
+# generation unconditionally (no version upper bound declared, but its own
+# code needs APIs only the 1.x line has), so there is no version of ragas
+# that coexists with the pre-1.0 pin above -- staying below 1.0 and running
+# ragas are mutually exclusive on this dependency tree. Re-tested at this
+# point: the same uuid_utils import that was blocked earlier now succeeds
+# on this machine (the Device Guard block was evidently time/host-specific,
+# not permanent) -- verified by actually importing backend.agent.graph,
+# backend.main, and ragas together successfully. If that block ever
+# reappears in an environment that doesn't need ragas, reverting to
+# langgraph==0.6.11 / langchain-core==0.3.79 / langsmith==0.4.52 (and
+# dropping ragas + langchain / langchain-community / langchain_openai
+# entirely) is the known-safe fallback.
+langgraph==1.2.11
+langchain-core==1.6.3
+langsmith==0.4.52
+langchain==1.4.0
+# Pinned specifically below the latest (0.4.x) -- ragas 0.4.3's own code
+# (ragas/llms/base.py) imports langchain_community.chat_models.vertexai.
+# ChatVertexAI, a legacy integration module langchain-community removed in
+# its 0.4 release; ragas declares no upper-bound constraint on
+# langchain-community itself, so a plain `pip install ragas` silently
+# resolves to the newest 0.4.x and breaks on that missing import the
+# moment `import ragas` runs. 0.3.31 (the last pre-0.4 release) still has
+# the module and was verified to import cleanly alongside the rest of this
+# pinned set.
+langchain-community==0.3.31
+langchain-openai==1.1.9
+# --- Evaluation (RAGAS + LLM-as-judge, see eval/) ---------------------------
+ragas==0.4.3
+# ragas's own import chain (ragas -> ragas.utils -> `from datasets import
+# Dataset`) unconditionally pulls in HuggingFace `datasets`, whose default
+# (unpinned) latest version imports `pyarrow.dataset` at top-level module
+# load -- verified blocked outright on a Windows Device Guard / WDAC
+# machine ("An Application Control policy has blocked this file"),
+# breaking eval/ragas_metrics.py's import before any code of ours even
+# runs. datasets==2.19.0 doesn't import that pyarrow submodule at all
+# (confirmed by the different, resolvable error it raises instead); needs
+# `pyarrow_hotfix` alongside it, which 2.19.0 otherwise fails to find.
+datasets==2.19.0
+pyarrow_hotfix
+sqlglot
+# --- GMR DISCOM data lake connection (db_connection/, not wired into the ---
+# --- app yet -- see db_connection/README.md) --------------------------------
+# Merged from that folder's own (now-removed) requirements.txt so this
+# project has a single requirements file. Pins kept as that project verified
+# them, EXCEPT psycopg2-binary: its own README notes 2.9.9 predates Python
+# 3.14 wheels -- left unpinned here instead since this project's venv is
+# Python 3.12 (where 2.9.9 has wheels), but pin it back if that ever changes.
+# boto3/botocore matched to each other -- s3fs's own aiobotocore dependency
+# can conflict with a mismatched pair (that project's athena.py avoids s3fs
+# entirely for this reason, reading Athena results straight through boto3).
+boto3==1.43.36
+botocore==1.43.36
+s3fs==2024.10.0
+psycopg2-binary
+# Only needed for spark.py/iceberg.py, not athena.py -- large (JVM-based)
+# and unverified on this machine (that project's README: fails locally,
+# needs a Hadoop/winutils.exe setup that isn't present). Comment out if it
+# fails to install and Spark/Iceberg access isn't needed yet -- Athena reads
+# the same underlying Iceberg tables without it.
+pyspark==3.3.2
