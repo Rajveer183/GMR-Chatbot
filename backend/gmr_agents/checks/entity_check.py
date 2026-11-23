@@ -427,7 +427,8 @@ _PROJECT_ZONES = {"agra": ("agra", "aligarh", "etah", "firozabad", "mathura"),
                   "triveni": ("mirzapur", "prayagraj i", "prayagraj ii")}
 
 
-_SILVER_READINGS = re.compile(r"\bhes_silver\.(block_usage|daily_usage)\b", re.I)
+# Not "<table>$partitions": Iceberg partition metadata (row counts per day), no readings scanned.
+_SILVER_READINGS = re.compile(r"\bhes_silver\.(block_usage|daily_usage)\b(?!\$)", re.I)
 
 
 def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
@@ -1673,6 +1674,7 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
                         "combined figure")
     problems += _varanasi_problems(asked_words or question, low)
     problems += _null_band_sum_problems(low)
+    problems += _one_day_count_problems(low)
     problems += _athena_slip_problems(sql_texts)
     problems += _rollup_coalesce_problems(sql_texts)
     problems += _dead_filter_problems(sql_texts)
@@ -1864,6 +1866,22 @@ def _varanasi_problems(user: str, low: str) -> list[str]:
 # back blank and the answer said 'Kashi has none'.
 _FILTER_SUM_ALIAS_RE = re.compile(r"(coalesce\(\s*)?sum\((?:[^()]|\([^()]*\))*\)\s*filter\s*\(\s*where\s+(?:[^()]|\([^()]*\))*\)"
                                   r"\s*(?:,\s*0\s*\))?\s+as\s+(\w+)")
+
+
+# Counting the days of a query pinned to ONE day always gives 1. 23 Nov: 'how much blockload data is available?' was
+# pinned to DATE '2026-08-02' (block_usage cost rule) yet kept COUNT(DISTINCT data_date) AS total_days -- the answer
+# then said the whole dataset is 'a single day' (it holds ~23 days).
+_DAY_COUNT_RE = re.compile(r"\bcount\s*\(\s*distinct\s+(?:\w+\.)?(\w*date\w*)\s*\)")
+
+
+def _one_day_count_problems(low: str) -> list[str]:
+    for col in sorted(set(_DAY_COUNT_RE.findall(low))):
+        if re.search(rf"\b{re.escape(col)}\s*=\s*(?:date\s*)?'\d{{4}}-\d{{2}}-\d{{2}}'", low) \
+                and not re.search(rf"\b{re.escape(col)}\s*(?:>=|>|<=|<|between\b|in\s*\()", low):
+            return [f"COUNT(DISTINCT {col}) is always 1 here: the WHERE pins {col} to one day. Drop that column (the "
+                    "result is for that one day -- say so), or, for how many days the data covers, read the table's "
+                    "date coverage instead of counting inside a one-day filter"]
+    return []
 
 
 def _null_band_sum_problems(low: str) -> list[str]:

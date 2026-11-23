@@ -5965,3 +5965,11 @@ examples:
       FROM public.gold_om_meter_complaints_agg
       GROUP BY ROLLUP (project)
       ORDER BY GROUPING(project) DESC, total_complaints DESC
+
+  - q: ["How much blockload data is available?", "which dates have block load data", "how many days of half-hour readings are there", "block_usage data coverage"]
+    note: "Coverage / size of the raw readings = Iceberg partition metadata (free, nothing scanned) -- never COUNT over block_usage (one day = 175M rows; counting days inside a one-day filter is always 1). Partition days 1 Jun - 3 Aug 2026 incl. short tails (a few M rows: the 00:00 slot of the next day) -- say full days vs tails. daily_usage: same with hes_silver.\"daily_usage$partitions\"."
+    sql: |
+      SELECT partition.data_date AS data_date, SUM(record_count) AS records
+      FROM hes_silver."block_usage$partitions"
+      GROUP BY partition.data_date
+      ORDER BY data_date

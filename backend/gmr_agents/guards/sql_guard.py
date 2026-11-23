@@ -747,6 +747,9 @@ def _check_hierarchy_cube_scoping(qualified: exp.Select, referenced_tables: set[
     return None
 
 
+_PARTITION_COLUMNS = {"partition", "record_count", "file_count", "total_size", "data"}
+
+
 def check_sql_safety(sql: str, catalog: AthenaCatalog) -> dict:
     """Safety-only check for the LLM pipeline (gmr_agents/llm_pipeline.py):
     one read-only SELECT, no write/DDL nodes, only catalog tables and
@@ -809,10 +812,28 @@ def check_sql_safety(sql: str, catalog: AthenaCatalog) -> dict:
     # Every other unnamed table function (pg_read_file(...), dblink(...)) still fails as unknown.
     referenced = {t.name.lower() for t in root.find_all(exp.Table)
                   if t.name or not isinstance(t.this, (exp.GenerateSeries, getattr(exp, "ExplodingGenerateSeries", exp.GenerateSeries)))} - cte_names
-    unknown = referenced - set(tables_meta)
+    # <db>."<table>$partitions" = Athena's Iceberg partition metadata of a catalog table (per partition:
+    # record_count, file_count, total_size; partition.<col>): free -- no data scanned. 23 Nov: 'how much blockload
+    # data is available?' could only count one day of the 3.3-billion-row block_usage and said 'a single day'.
+    partitions = {n for n in referenced if n.endswith("$partitions")
+                  and tables_meta.get(n[:-len("$partitions")]) is not None
+                  and tables_meta[n[:-len("$partitions")]].engine == "athena"}
+    unknown = referenced - set(tables_meta) - partitions
     if unknown:
         return _fail(f"Unknown table(s): {', '.join(sorted(unknown))}. Use only tables listed in SCHEMA.")
     schema = {name: {c.column_name: c.sql_type for c in t.columns} for name, t in tables_meta.items()}
+    if partitions and partitions == referenced:
+        bad = {c.name.lower() for c in root.find_all(exp.Column)
+               if c.table.lower() != "partition" and c.name.lower() not in _PARTITION_COLUMNS
+               and c.name.lower() not in {a.alias.lower() for a in root.find_all(exp.Alias)}}
+        if bad:
+            return _fail(f"{', '.join(sorted(partitions))} has only partition.<partition column> (e.g. "
+                         "partition.data_date), record_count, file_count, total_size -- not "
+                         f"{', '.join(sorted(bad))}. Write it as <db>.\"<table>$partitions\".")
+        return {"ok": True, "reason": None, "verification_required": "normal", "normalized_sql": stripped,
+                "data_engine": "athena", "implicit_all_time_scope": False}
+    if partitions:
+        return _fail("A <table>$partitions metadata table must be queried on its own (no join with data tables).")
     try:
         qualify(root.copy(), schema=schema, dialect=dialect)
     except Exception as exc:
