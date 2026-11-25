@@ -439,7 +439,10 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
     for s in sql_texts:
         low = (s or "").lower()
         for t in sorted(set(_SILVER_READINGS.findall(low))):
-            if not re.search(r"\bmeter_no\s*(?:=\s*'|in\s*\(\s*'|in\s*\(\s*select\s+meter_no\s+from\s+hes_gold\.dim_meter\b)", low):
+            # daily_usage matched per meter + day to O&M ticket meters (gmr_wfm_silver, 25 Nov: 'were the ticket meters
+            # communicating as per block data') is bounded by the date rule below; block_usage stays one meter only.
+            ticket_join = t == "daily_usage" and "gmr_wfm_silver." in low and re.search(r"\bmeter_no\b", low)
+            if not ticket_join and not re.search(r"\bmeter_no\s*(?:=\s*'|in\s*\(\s*'|in\s*\(\s*select\s+meter_no\s+from\s+hes_gold\.dim_meter\b)", low):
                 problems.append(f"hes_silver.{t} is huge: filter meter_no = '<serial>' (or meter_no IN (SELECT meter_no "
                                 "FROM hes_gold.dim_meter WHERE consumer_id = ...)) -- never a place filter instead")
             days = re.findall(r"date\s*'(\d{4}-\d{2}-\d{2})'", low)
@@ -1675,7 +1678,8 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     problems += _varanasi_problems(asked_words or question, low)
     problems += _null_band_sum_problems(low)
     problems += _one_day_count_problems(low)
-    problems += _athena_slip_problems(sql_texts)
+    problems += [p for p in _athena_slip_problems(sql_texts)
+                 if not any(q.startswith(p.split(" (")[0]) for q in problems)]   # card checks may have said it already
     problems += _rollup_coalesce_problems(sql_texts)
     problems += _dead_filter_problems(sql_texts)
     problems += _defect_rate_base_problems(f"{question} {asked_words or ''}", low)
@@ -2112,4 +2116,15 @@ def _athena_slip_problems(sql_texts: list[str]) -> list[str]:
                             "so counting its days returns nothing")
         if re.search(r"[\w)\]]\s*::\s*[a-z]", re.sub(r"'(?:[^']|'')*'", "''", sl)):
             problems.append("Athena (Trino) has no '::' cast: write CAST(x AS double) / CAST(x AS date)")
+        # ORDER BY GROUPING(x) with a CASE label also aliased x: 'Invalid reference to output of SELECT clause from
+        # grouping() expression in ORDER BY'. The card checks catch it on hes_gold cards only; 25 Nov it failed twice
+        # on tickets x hes_silver.daily_usage (GROUPING(complaint_type)) -- the repair kept the alias.
+        for m in re.finditer(r"\border\s+by\b[^;]*?\bgrouping\s*\(\s*(\w+)\s*\)", sl):
+            col, head = m.group(1), sl[:m.start()]
+            while re.search(r"\([^()]*\)", head):
+                head = re.sub(r"\([^()]*\)", "x", head)
+            if re.search(rf"\bend\s+as\s+{col}\b", head[head.rfind("select"):]):
+                problems.append(f"Athena: the ROLLUP label must not be named {col} (alias it {col}_name; ORDER BY "
+                                f"GROUPING({col}) then works)")
+                break
     return problems

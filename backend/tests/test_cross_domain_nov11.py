@@ -58,3 +58,40 @@ def test_split_refusal_detected():
     from gmr_agents.agents.sql_writer import cross_domain as XD
     assert XD.split_refusal("SAT status and reverse flow data reside in different database engines and cannot be joined directly.")
     assert not XD.split_refusal("Per-consumer billing is not available.")
+
+
+# 25 Nov: 'tickets jo raise hue wo communication mein thi ya nhi according to block data' -- O&M tickets x block data.
+def test_tickets_vs_block_data_is_cross_domain_with_reading_tables():
+    from gmr_agents.agents.sql_writer import cross_domain as XD
+    q = "were the meters of raised tickets in communication or not according to block data"
+    tri = {"domain": "wfm", "topics": ["om_open"], "tables": [], "kind": "data", "question": q}
+    assert XD.cross_domain(q, tri) == "mdm"
+    tables = XD.widen(q, tri, "mdm")["tables"]
+    assert "daily_usage" in tables and "unified_active_complaints" in tables
+
+
+def test_ticket_join_on_daily_usage_allowed_block_usage_not():
+    from gmr_agents.checks.entity_check import _meter_reading_problems
+    ok = ("WITH t AS (SELECT DISTINCT UPPER(TRIM(old_meter_serial_number)) AS meter_no, CAST(complaint_created_date AS date) AS d "
+          "FROM gmr_wfm_silver.unified_active_complaints), u AS (SELECT DISTINCT meter_no, data_date FROM hes_silver.daily_usage "
+          "WHERE data_date BETWEEN DATE '2026-07-01' AND DATE '2026-07-31') SELECT COUNT(*) FROM t LEFT JOIN u "
+          "ON u.meter_no = t.meter_no AND u.data_date = t.d")
+    assert _meter_reading_problems("tickets vs block data", [ok]) == []
+    bad = ok.replace("daily_usage", "block_usage")
+    assert _meter_reading_problems("tickets vs block data", [bad])
+
+
+def test_athena_grouping_alias_caught_outside_hes_gold_cards():
+    from gmr_agents.checks.entity_check import _athena_slip_problems
+    sql = ("WITH m AS (SELECT complaint_type FROM gmr_wfm_silver.unified_active_complaints) SELECT CASE WHEN "
+           "GROUPING(complaint_type) = 1 THEN 'Total' ELSE complaint_type END AS complaint_type, COUNT(*) FROM m "
+           "GROUP BY ROLLUP (complaint_type) ORDER BY GROUPING(complaint_type) DESC")
+    assert any("complaint_type_name" in p for p in _athena_slip_problems([sql]))
+    assert not _athena_slip_problems([sql.replace("END AS complaint_type,", "END AS complaint_type_name,")])
+
+
+def test_mdm_meters_with_open_complaints_get_ticket_table():
+    from gmr_agents.agents.sql_writer import cross_domain as XD
+    q = "net meters not exporting which have open O&M complaints"
+    tri = {"domain": "mdm", "topics": ["mdm_reverse_flow"], "tables": ["reverse_flow"], "kind": "data", "question": q}
+    assert "unified_active_complaints" in XD.widen(q, tri, XD.cross_domain(q, tri))["tables"]

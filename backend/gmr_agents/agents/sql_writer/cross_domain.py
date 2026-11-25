@@ -21,7 +21,8 @@ _MDM_RE = re.compile(r"\bmdm\b|\bhes\b|meter data|stopped communicat|communicati
                      r"outage|theft|load violation|dt load|overload|md breach|mapping audit|auto.?index|reverse flow|"
                      r"phase imbalance|current unbalance|consumption spike|hidden outage|data quality|data completeness|"
                      r"net.?meter|non.?net\b|kwh export|export(?:ing|ed|s)? (?:energy|power|kwh|units)|"
-                     r"meters? (?:\w+ )?export(?:ing|ed|s)?\b", re.I)
+                     r"meters? (?:\w+ )?export(?:ing|ed|s)?\b|"
+                     r"block ?(?:load|data|readings?)|blockload|daily (?:usage|readings?)|\bhes data", re.I)
 _WFM_RE = re.compile(r"\bwfm\b|install|\bsat\b|o&m|\bom\b|ticket|complaint|stock|inventory|technician|defect|"
                      r"non.?comm|revenue|invoice|receivable|collection|journey|warehouse", re.I)
 # WFM words that never describe meter data, for a question triage already sent to an MDM card: there the MDM side is
@@ -33,6 +34,12 @@ _WFM_STRICT_RE = re.compile(r"\bwfm\b|\bsat\b|\bnon[- ]?sat\b|o&m|\bom\b|ticket|
 # A WFM status of each meter (SAT done / not SAT): answered per METER, not per place.
 _METER_SAT_RE = re.compile(r"\b(?:non[- ]?)?sat\b", re.I)
 _SAT_TABLE = "sat_meter_mappings"
+# O&M tickets checked against the meters' own readings ('were the ticket meters communicating as per block data'):
+# per meter AND day, tickets (Athena) x daily readings (Athena).
+_TICKET_RE = re.compile(r"ticket|complaint|o&m|\bom\b", re.I)
+_READINGS_RE = re.compile(r"block ?(?:load|data|readings?)|blockload|daily (?:usage|readings?)|\bhes data|"
+                          r"communicat|reporting|readings?", re.I)
+_TICKET_READING_TABLES = ["unified_active_complaints", "daily_usage"]
 
 PLAN_HINT = (
     "CROSS-SYSTEM QUESTION: WFM tables (public.* on Postgres, gmr_wfm_silver.* on Athena) and MDM tables (hes_gold.* "
@@ -43,8 +50,21 @@ PLAN_HINT = (
     "query, the MDM card table JOINed per meter to (SELECT DISTINCT meter_serial_number FROM "
     "gmr_wfm_silver.sat_meter_mappings) s ON s.meter_serial_number = <hes_gold table>.meter_no -- SAT done = matched, "
     "not SAT = LEFT JOIN ... WHERE s.meter_serial_number IS NULL; keep the card's own filters and month rule, and give "
-    "the card's figure too (e.g. COUNT(*) AS flagged, COUNT(s.meter_serial_number) AS sat_done). Never JOIN a "
-    "hes_gold table to a public.* (Postgres) table.")
+    "the card's figure too (e.g. COUNT(*) AS flagged, COUNT(s.meter_serial_number) AS sat_done). "
+    "Same for MDM meters that HAVE open O&M complaints / tickets ('net meters not exporting which have open "
+    "complaints'): JOIN per meter to (SELECT DISTINCT UPPER(TRIM(old_meter_serial_number)) AS m FROM "
+    "gmr_wfm_silver.unified_active_complaints) c ON c.m = UPPER(TRIM(<hes_gold table>.meter_no)) -- never two zone "
+    "totals side by side for a 'which have' question. "
+    "EXCEPTION -- O&M tickets checked against block / meter readings ('were the meters of raised tickets communicating "
+    "as per block data'): one Athena query per meter AND day: tickets t = SELECT DISTINCT UPPER(TRIM("
+    "old_meter_serial_number)) AS meter_no, CAST(complaint_created_date AT TIME ZONE 'Asia/Kolkata' AS date) AS d, "
+    "complaint_type FROM gmr_wfm_silver.unified_active_complaints (ticket raised date in the window); readings u = "
+    "SELECT DISTINCT meter_no, data_date FROM hes_silver.daily_usage WHERE data_date BETWEEN two DATE literals at most "
+    "one month apart (a row = the meter reported that day; no window asked = July 2026); keep only ticket days that "
+    "HAVE readings data (t.d IN (SELECT DISTINCT data_date FROM u)) -- HES has gaps; then LEFT JOIN u ON u.meter_no = "
+    "t.meter_no AND u.data_date = t.d: communicating = matched, not communicating = unmatched; give tickets checked, "
+    "communicating, not communicating (and by complaint_type). Never block_usage for this (one meter only). Never JOIN "
+    "a hes_gold / hes_silver table to a public.* (Postgres) table.")
 
 
 # A planner refusal whose only reason is that the data sits in two systems / engines (25 Nov: 'SAT status and reverse
@@ -75,26 +95,30 @@ def cross_domain(question: str, triage: dict) -> str | None:
     mdm, wfm = bool(_MDM_RE.search(q)), bool(_WFM_RE.search(q))
     if not (mdm and wfm) and not (triage.get("domain") == "mdm" and _WFM_STRICT_RE.search(q)):
         return None
-    other = "mdm" if triage.get("domain") == "wfm" else "wfm"
-    topics = business_rules.topics()
-    if any(topics.get(t, {}).get("domain", "wfm") == other for t in triage.get("topics") or []):
-        return None   # already has a topic of the other system
-    return other
+    # Also when triage already listed a topic of the other system: planning still needs BOTH catalogs (a single-domain
+    # catalog drops the other system's tables -- planner._widened_tables / the SQL guard).
+    return "mdm" if triage.get("domain") == "wfm" else "wfm"
 
 
 def widen(question: str, triage: dict, other: str) -> dict:
     """Triage with the other system's best topic and its tables added (own best topic kept first)."""
     topics = business_rules.topics()
-    ranked = [t for t in business_rules.rank_topics(question, len(topics))
-              if t in topics and topics[t].get("domain", "wfm") == other]
+    listed = [t for t in triage.get("topics") or [] if topics.get(t, {}).get("domain", "wfm") == other]
+    ranked = listed or [t for t in business_rules.rank_topics(question, len(topics))
+                        if t in topics and topics[t].get("domain", "wfm") == other]
     if not ranked:
-        return triage
+        return {**triage, "cross_domain": other}
     own = list(triage.get("topics") or [])[:1]
     extra_tables = business_rules.tables_for(ranked[:1])
     if other == "wfm" and _METER_SAT_RE.search(str(question or "")):
         # MDM meters by SAT status: the per-meter SAT table (Athena, joinable to hes_gold) -- the ranked SAT topic
         # often brings only Postgres snapshots, which have no meter column.
         extra_tables = [_SAT_TABLE, *[t for t in extra_tables if t != _SAT_TABLE]]
-    return {**triage, "topics": [*own, ranked[0], *list(triage.get("topics") or [])[1:]][:3],
+    if _TICKET_RE.search(str(question or "")) and _READINGS_RE.search(str(question or "")):
+        extra_tables = [*_TICKET_READING_TABLES, *[t for t in extra_tables if t not in _TICKET_READING_TABLES]]
+    elif other == "wfm" and _TICKET_RE.search(str(question or "")):
+        # MDM meters that have open complaints: the per-meter ticket table (Athena), not only the gold snapshots.
+        extra_tables = ["unified_active_complaints", *[t for t in extra_tables if t != "unified_active_complaints"]]
+    return {**triage, "topics": list(dict.fromkeys([*own, ranked[0], *list(triage.get("topics") or [])[1:]]))[:3],
             "tables": list(dict.fromkeys([*(triage.get("tables") or []), *extra_tables])),
             "cross_domain": other}
