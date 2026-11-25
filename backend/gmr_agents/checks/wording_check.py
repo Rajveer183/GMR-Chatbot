@@ -141,8 +141,8 @@ def quotes_nothing(text: str, df) -> bool:
     head = df.head(20)
     low = text.lower()
     for c in [c for c in head.columns if not pd.api.types.is_numeric_dtype(head[c])]:
-        for v in head[c].astype(str).str.strip():
-            if len(v) >= 3 and v.lower() not in ("total", "grand total", "none", "nan") and v.lower() in low:
+        for v in head[c].dropna().astype(str).str.strip():
+            if isinstance(v, str) and len(v) >= 3 and v.lower() not in ("total", "grand total", "none", "nan") and v.lower() in low:
                 return False
     return True
 
