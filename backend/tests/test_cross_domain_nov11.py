@@ -67,18 +67,28 @@ def test_tickets_vs_block_data_is_cross_domain_with_reading_tables():
     tri = {"domain": "wfm", "topics": ["om_open"], "tables": [], "kind": "data", "question": q}
     assert XD.cross_domain(q, tri) == "mdm"
     tables = XD.widen(q, tri, "mdm")["tables"]
-    assert "daily_usage" in tables and "unified_active_complaints" in tables
+    assert "block_usage" in tables and "unified_active_complaints" in tables
 
 
-def test_ticket_join_on_daily_usage_allowed_block_usage_not():
+def test_ticket_join_on_block_usage_one_month_both_ends():
     from gmr_agents.checks.entity_check import _meter_reading_problems
     ok = ("WITH t AS (SELECT DISTINCT UPPER(TRIM(old_meter_serial_number)) AS meter_no, CAST(complaint_created_date AS date) AS d "
-          "FROM gmr_wfm_silver.unified_active_complaints), u AS (SELECT DISTINCT meter_no, data_date FROM hes_silver.daily_usage "
-          "WHERE data_date BETWEEN DATE '2026-07-01' AND DATE '2026-07-31') SELECT COUNT(*) FROM t LEFT JOIN u "
-          "ON u.meter_no = t.meter_no AND u.data_date = t.d")
+          "FROM gmr_wfm_silver.unified_active_complaints), u AS (SELECT meter_no, data_date, COUNT(*) AS blocks FROM "
+          "hes_silver.block_usage WHERE data_date BETWEEN DATE '2026-07-01' AND DATE '2026-07-31' GROUP BY meter_no, data_date) "
+          "SELECT COUNT(*) FROM t LEFT JOIN u ON u.meter_no = t.meter_no AND u.data_date = t.d "
+          "WHERE t.d IN (SELECT DISTINCT data_date FROM u)")
     assert _meter_reading_problems("tickets vs block data", [ok]) == []
-    bad = ok.replace("daily_usage", "block_usage")
-    assert _meter_reading_problems("tickets vs block data", [bad])
+    # 25 Nov live: no 'days with data' filter -> HES gap days counted as not communicating
+    no_days = ok.replace(" WHERE t.d IN (SELECT DISTINCT data_date FROM u)", "")
+    assert any("gaps" in p for p in _meter_reading_problems("tickets vs block data", [no_days]))
+    # more than a month, or one open end: rejected
+    assert _meter_reading_problems("tickets vs block data", [ok.replace("2026-07-31", "2026-08-31")])
+    assert _meter_reading_problems("tickets vs block data", [
+        ok.replace("BETWEEN DATE '2026-07-01' AND DATE '2026-07-31'", ">= DATE '2026-07-01'")])
+    # without the ticket join block_usage stays one meter / 3 days
+    plain = ("SELECT meter_no, COUNT(*) FROM hes_silver.block_usage WHERE data_date BETWEEN DATE '2026-07-01' "
+             "AND DATE '2026-07-31' GROUP BY meter_no")
+    assert _meter_reading_problems("blocks by meter in July", [plain])
 
 
 def test_athena_grouping_alias_caught_outside_hes_gold_cards():

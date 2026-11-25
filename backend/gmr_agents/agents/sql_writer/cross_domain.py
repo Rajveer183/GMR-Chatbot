@@ -35,11 +35,12 @@ _WFM_STRICT_RE = re.compile(r"\bwfm\b|\bsat\b|\bnon[- ]?sat\b|o&m|\bom\b|ticket|
 _METER_SAT_RE = re.compile(r"\b(?:non[- ]?)?sat\b", re.I)
 _SAT_TABLE = "sat_meter_mappings"
 # O&M tickets checked against the meters' own readings ('were the ticket meters communicating as per block data'):
-# per meter AND day, tickets (Athena) x daily readings (Athena).
+# per meter AND day, tickets (Athena) x half-hour block readings (Athena). block_usage, not daily_usage: measured
+# 25 Nov on 14 Jul ticket meters, daily_usage (00:00 register read) missed 51 of 348 meters that sent blocks.
 _TICKET_RE = re.compile(r"ticket|complaint|o&m|\bom\b", re.I)
 _READINGS_RE = re.compile(r"block ?(?:load|data|readings?)|blockload|daily (?:usage|readings?)|\bhes data|"
                           r"communicat|reporting|readings?", re.I)
-_TICKET_READING_TABLES = ["unified_active_complaints", "daily_usage"]
+_TICKET_READING_TABLES = ["unified_active_complaints", "block_usage"]
 
 PLAN_HINT = (
     "CROSS-SYSTEM QUESTION: WFM tables (public.* on Postgres, gmr_wfm_silver.* on Athena) and MDM tables (hes_gold.* "
@@ -58,13 +59,15 @@ PLAN_HINT = (
     "EXCEPTION -- O&M tickets checked against block / meter readings ('were the meters of raised tickets communicating "
     "as per block data'): one Athena query per meter AND day: tickets t = SELECT DISTINCT UPPER(TRIM("
     "old_meter_serial_number)) AS meter_no, CAST(complaint_created_date AT TIME ZONE 'Asia/Kolkata' AS date) AS d, "
-    "complaint_type FROM gmr_wfm_silver.unified_active_complaints (ticket raised date in the window); readings u = "
-    "SELECT DISTINCT meter_no, data_date FROM hes_silver.daily_usage WHERE data_date BETWEEN two DATE literals at most "
-    "one month apart (a row = the meter reported that day; no window asked = July 2026); keep only ticket days that "
-    "HAVE readings data (t.d IN (SELECT DISTINCT data_date FROM u)) -- HES has gaps; then LEFT JOIN u ON u.meter_no = "
-    "t.meter_no AND u.data_date = t.d: communicating = matched, not communicating = unmatched; give tickets checked, "
-    "communicating, not communicating (and by complaint_type). Never block_usage for this (one meter only). Never JOIN "
-    "a hes_gold / hes_silver table to a public.* (Postgres) table.")
+    "complaint_type FROM gmr_wfm_silver.unified_active_complaints (ticket raised date in the window); block data u = "
+    "SELECT meter_no, data_date, COUNT(*) AS blocks FROM hes_silver.block_usage WHERE data_date BETWEEN two DATE "
+    "literals at most one month apart GROUP BY meter_no, data_date (only these two columns -- cost is ~0.45 GB per day "
+    "scanned; no window asked = July 2026: BETWEEN DATE '2026-07-01' AND DATE '2026-07-31'); keep only ticket days that "
+    "HAVE block data (t.d IN (SELECT DISTINCT data_date FROM u)) -- HES has gaps; then LEFT JOIN u ON u.meter_no = "
+    "t.meter_no AND u.data_date = t.d: communicating = matched (blocks > 0), not communicating = unmatched; also "
+    "full day = blocks >= 46 of 48, partial = 1-45; give tickets checked, communicating (full / partial), not "
+    "communicating (and by complaint_type). Not daily_usage (a register read, misses meters that sent blocks). Never "
+    "JOIN a hes_gold / hes_silver table to a public.* (Postgres) table.")
 
 
 # A planner refusal whose only reason is that the data sits in two systems / engines (25 Nov: 'SAT status and reverse

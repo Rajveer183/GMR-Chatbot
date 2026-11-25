@@ -439,9 +439,10 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
     for s in sql_texts:
         low = (s or "").lower()
         for t in sorted(set(_SILVER_READINGS.findall(low))):
-            # daily_usage matched per meter + day to O&M ticket meters (gmr_wfm_silver, 25 Nov: 'were the ticket meters
-            # communicating as per block data') is bounded by the date rule below; block_usage stays one meter only.
-            ticket_join = t == "daily_usage" and "gmr_wfm_silver." in low and re.search(r"\bmeter_no\b", low)
+            # Readings matched per meter + day to O&M ticket meters (gmr_wfm_silver, 25 Nov: 'were the ticket meters
+            # communicating as per block data'). Cost is per day scanned, not per meter (block_usage ~0.45 GB a day
+            # for meter_no + data_date, measured 25 Nov), so a ticket check may read up to one month, both ends pinned.
+            ticket_join = "gmr_wfm_silver." in low and re.search(r"\bmeter_no\b", low)
             if not ticket_join and not re.search(r"\bmeter_no\s*(?:=\s*'|in\s*\(\s*'|in\s*\(\s*select\s+meter_no\s+from\s+hes_gold\.dim_meter\b)", low):
                 problems.append(f"hes_silver.{t} is huge: filter meter_no = '<serial>' (or meter_no IN (SELECT meter_no "
                                 "FROM hes_gold.dim_meter WHERE consumer_id = ...)) -- never a place filter instead")
@@ -449,10 +450,20 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
             if not re.search(r"\bdata_date\s*(?:=|between\b|>=|>|<=|<|in\s*\()", low) or not days:
                 problems.append(f"hes_silver.{t}: pin data_date with DATE literals (one day for half-hour readings; no "
                                 "date asked = DATE '2026-08-02' on block_usage, July 2026 on daily_usage)")
+            if ticket_join and not re.search(r"\bin\s*\(\s*select\s+(?:distinct\s+)?(?:\w+\.)?data_date\b", low) \
+                    and not re.search(r"\bjoin\s*\(\s*select\s+distinct\s+(?:\w+\.)?data_date\b", low):
+                # Live 25 Nov: tickets on days with no HES data counted as 'not communicating' (46,421 of 51,775).
+                problems.append(f"HES readings have gaps (July 2026 has ~14 days): keep only ticket days that HAVE "
+                                f"readings -- WHERE t.d IN (SELECT DISTINCT data_date FROM <the {t} CTE>) -- or a day "
+                                "with no data counts as 'not communicating'")
+            if ticket_join and t == "block_usage" and len(days) < 2:
+                problems.append("block_usage for ticket meters: pin BOTH ends -- data_date BETWEEN DATE '...' AND DATE "
+                                "'...' (at most one month; no window asked = July 2026)")
             elif len(days) >= 2 and (date.fromisoformat(max(days)) - date.fromisoformat(min(days))).days > \
-                    (3 if t == "block_usage" else 32):
+                    (3 if t == "block_usage" and not ticket_join else 32):
                 problems.append("block_usage: at most 3 days per query (~0.5 GB a day) -- use daily_usage for consumption "
-                                "over a longer range" if t == "block_usage" else "daily_usage: at most one month per query")
+                                "over a longer range" if t == "block_usage" and not ticket_join else
+                                f"{t}: at most one month per query")
             if re.search(r"select\s+\*", low):
                 problems.append(f"hes_silver.{t}: name the columns (no SELECT *): every extra column is scanned")
             if t == "block_usage" and re.search(r"\bmax\s*\(\s*data_date\s*\)", low):
