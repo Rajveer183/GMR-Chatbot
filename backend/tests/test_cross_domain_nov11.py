@@ -76,11 +76,14 @@ def test_ticket_join_on_block_usage_one_month_both_ends():
           "FROM gmr_wfm_silver.unified_active_complaints), u AS (SELECT meter_no, data_date, COUNT(*) AS blocks FROM "
           "hes_silver.block_usage WHERE data_date BETWEEN DATE '2026-07-01' AND DATE '2026-07-31' GROUP BY meter_no, data_date) "
           "SELECT COUNT(*) FROM t LEFT JOIN u ON u.meter_no = t.meter_no AND u.data_date = t.d "
-          "WHERE t.d IN (SELECT DISTINCT data_date FROM u)")
+          "WHERE t.d IN (SELECT data_date FROM u GROUP BY data_date HAVING SUM(blocks) >= 50000000)")
     assert _meter_reading_problems("tickets vs block data", [ok]) == []
     # 25 Nov live: no 'days with data' filter -> HES gap days counted as not communicating
-    no_days = ok.replace(" WHERE t.d IN (SELECT DISTINCT data_date FROM u)", "")
+    no_days = ok.replace(" WHERE t.d IN (SELECT data_date FROM u GROUP BY data_date HAVING SUM(blocks) >= 50000000)", "")
     assert any("gaps" in p for p in _meter_reading_problems("tickets vs block data", [no_days]))
+    # any day with data, tail days included -> 'keep FULL days only'
+    tails = ok.replace("SELECT data_date FROM u GROUP BY data_date HAVING SUM(blocks) >= 50000000", "SELECT DISTINCT data_date FROM u")
+    assert any("tail days" in p for p in _meter_reading_problems("tickets vs block data", [tails]))
     # more than a month, or one open end: rejected
     assert _meter_reading_problems("tickets vs block data", [ok.replace("2026-07-31", "2026-08-31")])
     assert _meter_reading_problems("tickets vs block data", [

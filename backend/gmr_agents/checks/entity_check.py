@@ -456,6 +456,12 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
                 problems.append(f"HES readings have gaps (July 2026 has ~14 days): keep only ticket days that HAVE "
                                 f"readings -- WHERE t.d IN (SELECT DISTINCT data_date FROM <the {t} CTE>) -- or a day "
                                 "with no data counts as 'not communicating'")
+            elif ticket_join and t == "block_usage" and not re.search(r"\bhaving\s+(?:sum|count)\s*\(", low):
+                # Live 25 Nov: tail days (1/9/17/24 Jul: only the next day's 00:00 slot) counted -- 6,764 extra tickets,
+                # nearly all 'not communicating'.
+                problems.append("block_usage tail days (1 / 9 / 17 / 24 Jul, 3 Aug) hold only the next day's 00:00 slot: "
+                                "keep FULL days only -- t.d IN (SELECT data_date FROM <the block CTE> GROUP BY data_date "
+                                "HAVING SUM(blocks) >= 50000000)")
             if ticket_join and t == "block_usage" and len(days) < 2:
                 problems.append("block_usage for ticket meters: pin BOTH ends -- data_date BETWEEN DATE '...' AND DATE "
                                 "'...' (at most one month; no window asked = July 2026)")
