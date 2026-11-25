@@ -35,3 +35,26 @@ def test_line_up_matches_places_across_results():
     out = stats.line_up(w, [h])
     assert "- AGRA: wfm_installed 100" in out and "difference -10" in out
     assert "NOT PLACED" in out and "only in one result" in out
+
+
+# 25 Nov: 'number of non net meter exporting which are sat done' went to the Reverse Flow card (MDM) and the SAT part
+# was dropped / refused as 'different database engines, cannot be joined'.
+def test_mdm_card_with_sat_status_is_cross_domain():
+    from gmr_agents.agents.sql_writer import cross_domain as XD
+    q = "number of non net meter exporting which are sat done"
+    tri = {"domain": "mdm", "topics": ["mdm_reverse_flow"], "tables": ["reverse_flow"], "kind": "data", "question": q}
+    assert XD.cross_domain(q, tri) == "wfm"
+    assert "sat_meter_mappings" in XD.widen(q, tri, "wfm")["tables"]
+
+
+def test_mdm_only_wording_stays_single_system():
+    from gmr_agents.agents.sql_writer import cross_domain as XD
+    for q in ("non net meter exporting in Kashi", "non-communicating meters by zone"):
+        tri = {"domain": "mdm", "topics": ["mdm_reverse_flow"], "tables": ["reverse_flow"], "kind": "data", "question": q}
+        assert XD.cross_domain(q, tri) is None
+
+
+def test_split_refusal_detected():
+    from gmr_agents.agents.sql_writer import cross_domain as XD
+    assert XD.split_refusal("SAT status and reverse flow data reside in different database engines and cannot be joined directly.")
+    assert not XD.split_refusal("Per-consumer billing is not available.")

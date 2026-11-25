@@ -215,6 +215,26 @@ def controller_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
             return {"tool_call": None, "status": "busy", "attempt": attempt + 1, "step_count": _tick(state)}
         raw, model = res.data, res.model
         sql = PL._clean_sql(raw.get("sql"))
+    if raw.get("answer_kind") == "unanswerable" and not ctx.split_retry and XD.split_refusal(raw.get("reason")):
+        # 'X and Y are in different database engines and cannot be joined' is never a reason to refuse: one re-plan
+        # that runs each part as its own query (sql + extra_queries); the answer combines them (see cross_domain.py).
+        ctx.split_retry = True
+        C._step(ps, "plan", t0, attempt=attempt, model=model, outcome="cross-engine refusal -- re-plan as separate queries")
+        if not triage.get("cross_domain"):
+            triage["cross_domain"] = "mdm" if triage.get("domain") == "wfm" else "wfm"
+            catalog = get_catalog("all")
+            ctx.base_prompt, used = PL._plan_prompt(triage, catalog, (state.get("prior_turns") or [None])[-1])
+            C._LAST_CONTEXT.pop(triage["question"], None)
+            ctx.repair_prompt = PL.repair_base(triage["question"], ctx.base_prompt)
+            ps["schema_tables"] = used
+        t0 = time.perf_counter()
+        res = llm_gateway.chat_json("sql", ctx.base_prompt + XD.SPLIT_RETRY, system=PL._PLAN_SYSTEM,
+                                    models=settings.LLM_MODELS_SQL, max_tokens=settings.LLM_MAX_TOKENS_SQL)
+        if res is None:
+            C._step(ps, "plan", t0, attempt=attempt, outcome="no model available")
+            return {"tool_call": None, "status": "busy", "attempt": attempt + 1, "step_count": _tick(state)}
+        raw, model = res.data, res.model
+        sql = PL._clean_sql(raw.get("sql"))
     if raw.get("answer_kind") == "unanswerable" or not sql:
         C._step(ps, "plan", t0, attempt=attempt, model=model, outcome="unanswerable")
         C._finish(ps, str(raw.get("reason") or "This can't be answered from the available data."), refused=True,

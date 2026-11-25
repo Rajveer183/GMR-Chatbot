@@ -29,6 +29,7 @@ class RunContext:
     fallback: dict | None = None                         # a zero-row run kept in case retries run out
     widened: bool = False                                # schema already widened with the topic's tables
     example_fallback: bool = False                       # the routed verified example's own SQL already used
+    split_retry: bool = False                            # 'two engines, cannot join' refusal already re-planned split
     results_by_key: dict[str, dict] = field(default_factory=dict)  # idempotency: key -> executor result
     tool_ctx: Any = None                                 # app-side tool inputs (catalog, verdict, plan)
     prepared: Any = None                                 # the validated ToolCall (tools/calling.py)
