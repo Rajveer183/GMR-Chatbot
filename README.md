@@ -205,6 +205,18 @@ target), `VITE_API_BASE` (backend URL baked into a production build).
 the external `app-network`. The backend reads `backend/.env` at runtime; set `VITE_API_BASE`
 in the frontend compose file to the backend's public URL.
 
+**Deploying to a server (clean start).** The server must not inherit a developer's
+`backend/outputs/` (chats, answer cache, logs, LLM cooldowns): start it with an empty one.
+
+1. `python scripts/export_past_questions.py` (in `backend/`) and commit
+   `gmr_agents/catalog/data/past_questions.json` -- the past-question hints ship with the code.
+2. On the server: `python scripts/prepare_deploy.py --outputs <server outputs folder>`; add
+   `--reset` to move anything found there into a backup folder.
+3. `docker compose up -d --build`. The image bakes in the embedding model (no internet at
+   runtime), runs ONE uvicorn worker (chats and the rate limiter are per process), and keeps
+   the schema catalog in `outputs/catalog_cache/`. The first start builds the catalog from
+   Athena/Postgres and embeds the indexes (~8 min); later starts reuse them.
+
 ---
 
 ## API

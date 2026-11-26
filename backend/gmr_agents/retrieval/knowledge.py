@@ -22,7 +22,9 @@ near-exact matching.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 import time
 
@@ -157,28 +159,30 @@ def column_items() -> list[tuple[str, list[str]]]:
 
 _PAST_SQL: dict[str, dict] = {}
 
+# Past answered questions shipped with the code (scripts/export_past_questions.py writes it from
+# a questions.jsonl), so a fresh server -- whose own log starts empty -- gets the same hints.
+SHIPPED_PAST_QUESTIONS_PATH = os.path.join(os.path.dirname(business_rules.PATH), "past_questions.json")
+_SHIPPED: dict = {"mtime": None, "items": []}
 
-def question_items() -> list[tuple[str, list[str]]]:
-    """Every question the chatbot has answered with SQL (outputs/logs/questions.jsonl,
-    newest PAST_QUESTIONS_MAX; refusals, errors and empty results left out) plus the
-    question bank (PREWARM_QUESTIONS_FILE) -- each with its asked and resolved wording.
-    The SQL that answered it is kept in _PAST_SQL for past_questions_for()."""
-    import json
-    import os
 
-    import yaml
+def _question_key(question: str) -> str:
+    return re.sub(r"\s+", " ", question.lower())
 
+
+def rejected_trace_ids() -> set[str]:
+    """Reviewed wrong answers (catalog/data/rejected_answers.yaml): never offered as a past answer."""
+    path = os.path.join(os.path.dirname(business_rules.PATH), "rejected_answers.yaml")
+    if not os.path.exists(path):
+        return set()
+    return {str(r.get("trace_id")) for r in (business_rules._load(path).get("rejected") or [])
+            if isinstance(r, dict) and r.get("trace_id")}
+
+
+def past_questions_from_log(lines: list[str], rejected: set[str]) -> dict[str, dict]:
+    """question key -> {question, resolved, sql, extra, trace_id, at} for every log line that
+    answered with SQL and rows (refusals, errors, empty results and rejected answers left out).
+    A question asked again keeps its first position and its latest answer."""
     seen: dict[str, dict] = {}
-    # Reviewed wrong answers (catalog/data/rejected_answers.yaml): never offered as a past answer again.
-    rejected_path = os.path.join(os.path.dirname(business_rules.PATH), "rejected_answers.yaml")
-    rejected = {str(r.get("trace_id")) for r in (business_rules._load(rejected_path).get("rejected") or [])
-                if isinstance(r, dict) and r.get("trace_id")} if os.path.exists(rejected_path) else set()
-    path = os.path.join(config.LOG_DIR, "questions.jsonl")
-    try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.readlines()[-config.PAST_QUESTIONS_MAX:]
-    except OSError:
-        lines = []
     for line in lines:
         try:
             r = json.loads(line)
@@ -189,8 +193,54 @@ def question_items() -> list[tuple[str, list[str]]]:
             continue
         if str(r.get("trace_id")) in rejected:
             continue
-        seen[re.sub(r"\s+", " ", q.lower())] = {"question": q, "resolved": r.get("resolved_question") or "",
-                                                "sql": r["sql"], "extra": r.get("extra_sql") or []}
+        seen[_question_key(q)] = {"question": q, "resolved": r.get("resolved_question") or "",
+                                  "sql": r["sql"], "extra": r.get("extra_sql") or [],
+                                  "trace_id": str(r.get("trace_id") or ""), "at": r.get("at") or ""}
+    return seen
+
+
+def _shipped_past_questions() -> list[dict]:
+    """catalog/data/past_questions.json, re-read only when the file changes."""
+    try:
+        mtime = os.path.getmtime(SHIPPED_PAST_QUESTIONS_PATH)
+    except OSError:
+        return []
+    if _SHIPPED["mtime"] != mtime:
+        try:
+            with open(SHIPPED_PAST_QUESTIONS_PATH, encoding="utf-8") as fh:
+                items = (json.load(fh) or {}).get("questions") or []
+        except (OSError, ValueError):
+            log.warning("knowledge: %s unreadable -- shipped past questions skipped",
+                        SHIPPED_PAST_QUESTIONS_PATH, exc_info=True)
+            items = []
+        _SHIPPED.update(mtime=mtime, items=[i for i in items if isinstance(i, dict)])
+    return _SHIPPED["items"]
+
+
+def question_items() -> list[tuple[str, list[str]]]:
+    """Every question the chatbot has answered with SQL: the shipped set
+    (catalog/data/past_questions.json) and this server's own log (outputs/logs/questions.jsonl,
+    newest PAST_QUESTIONS_MAX; refusals, errors and empty results left out; its newer answer
+    wins), plus the question bank (PREWARM_QUESTIONS_FILE) -- each with its asked and resolved
+    wording. The SQL that answered it is kept in _PAST_SQL for past_questions_for()."""
+    import yaml
+
+    seen: dict[str, dict] = {}
+    rejected = rejected_trace_ids()
+    for item in _shipped_past_questions():
+        q = str(item.get("question") or "").strip()
+        if not q or not item.get("sql") or str(item.get("trace_id")) in rejected:
+            continue
+        seen[_question_key(q)] = {"question": q, "resolved": item.get("resolved") or "",
+                                  "sql": item["sql"], "extra": item.get("extra") or []}
+    path = os.path.join(config.LOG_DIR, "questions.jsonl")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.readlines()[-config.PAST_QUESTIONS_MAX:]
+    except OSError:
+        lines = []
+    for key, v in past_questions_from_log(lines, rejected).items():
+        seen[key] = {"question": v["question"], "resolved": v["resolved"], "sql": v["sql"], "extra": v["extra"]}
     bank = config.PREWARM_QUESTIONS_FILE
     bank = bank if os.path.isabs(bank) else os.path.join(config.PROJECT_ROOT, bank)
     try:
@@ -200,7 +250,7 @@ def question_items() -> list[tuple[str, list[str]]]:
     for group in sections.values():
         for item in group or []:
             q = str(item.get("q") or "").strip()
-            key = re.sub(r"\s+", " ", q.lower())
+            key = _question_key(q)
             if q and key not in seen:
                 seen[key] = {"question": q, "resolved": "", "sql": None, "extra": []}
     _PAST_SQL.clear()

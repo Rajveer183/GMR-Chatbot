@@ -7,14 +7,25 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        EMBED_MODEL: BAAI/bge-small-en-v1.5   # keep equal to RETRIEVAL_EMBED_MODEL in .env
     ports:
       - '8000:8000'
     env_file:
       - .env
+    # These beat the same names in .env (which point at a developer machine's folders).
+    environment:
+      RETRIEVAL_MODEL_DIR: models
+      HF_HUB_OFFLINE: '1'
+      GMR_CATALOG_CACHE_DIR: /app/outputs/catalog_cache
+      PREWARM_ENABLED: '0'
+    # Start the server with an EMPTY outputs/ folder -- never copy a developer's one
+    # (chats, answer cache, logs). See scripts/prepare_deploy.py.
     volumes:
       - ./outputs:/app/outputs
     restart: unless-stopped
-    command: ["uvicorn", "gmr_agents.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    # ONE worker on purpose: chats, the Stop button and the LLM rate limiter are per process.
+    command: ["uvicorn", "gmr_agents.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     networks:
       - app-network
 
