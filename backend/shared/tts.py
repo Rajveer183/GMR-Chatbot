@@ -40,19 +40,27 @@ def available() -> bool:
 _MONTHS = ["January", "February", "March", "April", "May", "June", "July",
            "August", "September", "October", "November", "December"]
 
-_CHAR_MAP = {
+_NEUTRAL_CHARS = {
     " ": " ", " ": " ", " ": " ", "​": "",
     "‐": "-", "‑": "-", "‒": "-",
     "‘": "'", "’": "'", "“": '"', "”": '"',
     "•": ". ", "·": ", ", "…": ".",
-    "≥": " at least ", "≤": " at most ", "→": " to ", "←": " from ",
-    "₹": " rupees ", "×": " times ", "−": "-",
+    "−": "-",
 }
+# Spelled out in English only: in a Telugu answer "at least" / "rupees" would be English
+# words in the middle of Telugu -- that language's voice reads the symbol in its own words.
+_ENGLISH_CHARS = {
+    "≥": " at least ", "≤": " at most ", "→": " to ", "←": " from ",
+    "₹": " rupees ", "×": " times ",
+}
+_CHAR_MAP = {**_NEUTRAL_CHARS, **_ENGLISH_CHARS}
 _CHAR_RE = re.compile("|".join(map(re.escape, _CHAR_MAP)))
+_NEUTRAL_CHAR_RE = re.compile("|".join(map(re.escape, _NEUTRAL_CHARS)))
 
 # Ordered rewrites: (pattern, replacement). Each fixes something the voice
 # model either reads wrongly ("slash", "underscore") or silently drops.
-_RULES: list[tuple[re.Pattern[str], Any]] = [
+# Markup and layout: every language.
+_MARKUP_RULES: list[tuple[re.Pattern[str], Any]] = [
     # HTML / markdown markup.
     (re.compile(r"<[^>\n]{1,200}>"), " "),
     (re.compile(r"\[([^\]]*)\]\([^)]*\)"), r"\1"),                 # [text](link)
@@ -65,6 +73,9 @@ _RULES: list[tuple[re.Pattern[str], Any]] = [
     # A line break ends a sentence.
     (re.compile(r"(?<![.!?:;,])[ \t]*\n+"), ". "),
     (re.compile(r"\n+"), " "),
+]
+# Symbols, dates and ranges spelled out in English words: English answers only.
+_ENGLISH_RULES: list[tuple[re.Pattern[str], Any]] = [
     # Dates: 2026-07-01 -> 1 July 2026; 2026-07 -> July 2026.
     (re.compile(r"\b(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b"),
      lambda m: f"{int(m[3])} {_MONTHS[int(m[2]) - 1]} {m[1]}"),
@@ -86,6 +97,9 @@ _RULES: list[tuple[re.Pattern[str], Any]] = [
     (re.compile(r"(?<=\d)\s?L\b"), " lakh"),
     (re.compile(r"~\s*(?=\d)"), "about "),
     (re.compile(r"\s*&\s*"), " and "),
+]
+# Layout symbols and punctuation tidying: every language.
+_TIDY_RULES: list[tuple[re.Pattern[str], Any]] = [
     # "AGRA / EDC AGRA" is a path, not a fraction: pause instead of "slash".
     (re.compile(r"(?<=[A-Za-z)])\s*/\s*|\s*/\s*(?=[A-Za-z(])"), ", "),
     (re.compile(r"\s*\|\s*"), ", "),
@@ -278,13 +292,4 @@ def _synthesize(clean: str) -> bytes | None:
             return response.content
         if response.status_code == 429 and attempt < 2:
             # The per-minute character budget is small: wait it out briefly. The
-            # daily one ("try again in 28m") fails at once -- the Play button
-            # then reads the answer with the browser's own voice.
-            m = _RETRY_IN_RE.search(response.text)
-            wait = (float(m[1]) / (1000 if m[2] == "ms" else 1)) if m else 5.0
-            if wait <= 10:
-                time.sleep(wait + 0.5)
-                continue
-        log.warning("Groq TTS failed [%s]: %s", response.status_code, response.text[:400])
-        return None
-    return None
+     

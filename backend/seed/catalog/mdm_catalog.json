@@ -1,5 +1,5 @@
 {
-  "built_at": 1795678833.6398807,
+  "built_at": 1795683226.8684814,
   "allowlist": [
     "hes_gold.communication_failures",
     "hes_gold.consumption_spike_drop",
@@ -6338,7 +6338,7 @@
       "table_name": "hidden_outage_summary",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 16024336,
+      "row_count": 11373275,
       "engine": "athena",
       "columns": [
         {
@@ -6516,7 +6516,7 @@
       "table_name": "hidden_outage_events",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 893179665,
+      "row_count": 567977626,
       "engine": "athena",
       "columns": [
         {

@@ -6152,7 +6152,7 @@ examples:
       LIMIT 200
 
   - q: ["Feeders with maximum outages in October", "top feeders by outages in Kashi in October", "October outages feeder wise"]
-    note: "October 2026 outages exist for Kashi only (rebuilt from the meters' power-fail / restore events); duration in hours as the dashboard shows. Oct top: SC10400938 213 outages, 76.82 h."
+    note: "October 2026 outages exist for Kashi only (rebuilt from the meters' power-fail / restore events); duration in hours as the dashboard shows. Oct Kashi top: 41637220369BHA 184 outages, 113.56 h (meters with no project, e.g. SC10400938 213, drop out under the Kashi filter)."
     sql: |
       SELECT data_date AS data_month, COALESCE(feeder_code, meter_no) AS feeder, zone, circle,
              outage_count, ROUND(total_duration_min / 60.0, 2) AS outage_hours,
