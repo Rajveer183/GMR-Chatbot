@@ -32,7 +32,8 @@ log = logging.getLogger(__name__)
 
 
 def available() -> bool:
-    return config.LLM_ENABLED
+    # The Microsoft voices need no key; the Groq voice needs the LLM key.
+    return config.TTS_ENGINE == "edge" or config.LLM_ENABLED
 
 
 # --- Text -> speakable text -------------------------------------------------
@@ -104,7 +105,7 @@ _TIDY_RULES: list[tuple[re.Pattern[str], Any]] = [
     (re.compile(r"(?<=[A-Za-z)])\s*/\s*|\s*/\s*(?=[A-Za-z(])"), ", "),
     (re.compile(r"\s*\|\s*"), ", "),
     (re.compile(r"_+"), " "),
-    (re.compile(r"[#*~^=\\{}<>]"), " "),
+    (re.compile(r"[#*~^=\\{}<>]"), " "),   # after _COMPARISON_SIGNS for other languages
     # Tidy the punctuation the rules above leave behind.
     (re.compile(r"\(\s*\)"), ""),
     (re.compile(r"\s+([,.;:!?])"), r"\1"),
@@ -115,11 +116,39 @@ _TIDY_RULES: list[tuple[re.Pattern[str], Any]] = [
 ]
 
 
-def speakable(text: str) -> str:
-    """The text as the voice should say it: no markup, symbols spelled out."""
+# Other languages keep comparison signs as symbols their own voice reads ("≥ 30" in Telugu
+# words) instead of the tidy step deleting "<" / ">" / "=".
+_COMPARISON_SIGNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\s*>=\s*"), " ≥ "), (re.compile(r"\s*<=\s*"), " ≤ "),
+    (re.compile(r"\s*-+>\s*"), " → "), (re.compile(r"\s+>\s+"), " > "), (re.compile(r"\s+<\s+"), " < "),
+]
+_LOOSE_SYMBOLS = re.compile(r"[#*~^=\\{}]")
+# "2026-இல்" / "2026-এ": a case ending joined to a number. The Tamil voice read the hyphen
+# as "minus" (seen 26 Nov); without it the number and its ending read naturally.
+_NUMBER_SUFFIX_HYPHEN = re.compile(r"(?<=\d)-(?=[^\W\d_])")
+
+
+def speakable(text: str, language: str = "en") -> str:
+    """The text as the voice should say it: no markup, and for English symbols / dates /
+    ranges spelled out. Other languages keep them: their voice reads them in that language,
+    where English words ("percent", "to") would be read out as English mid-sentence."""
     out = html.unescape(text or "")
-    out = _CHAR_RE.sub(lambda m: _CHAR_MAP[m.group(0)], out)
-    for pattern, repl in _RULES:
+    english = language in ("", "en")
+    if english:
+        out = _CHAR_RE.sub(lambda m: _CHAR_MAP[m.group(0)], out)
+    else:
+        out = _NEUTRAL_CHAR_RE.sub(lambda m: _NEUTRAL_CHARS[m.group(0)], out)
+    for pattern, repl in _MARKUP_RULES:
+        out = pattern.sub(repl, out)
+    if english:
+        rules = _ENGLISH_RULES + _TIDY_RULES
+    else:
+        out = _NUMBER_SUFFIX_HYPHEN.sub("", out)
+        for pattern, repl in _COMPARISON_SIGNS:
+            out = pattern.sub(repl, out)
+        # The tidy rules minus the one that deletes "<" / ">" (kept as comparison signs).
+        rules = [(p, r) if p.pattern != r"[#*~^=\\{}<>]" else (_LOOSE_SYMBOLS, " ") for p, r in _TIDY_RULES]
+    for pattern, repl in rules:
         out = pattern.sub(repl, out)
     return out.strip(" ,;:")
 
@@ -292,4 +321,138 @@ def _synthesize(clean: str) -> bytes | None:
             return response.content
         if response.status_code == 429 and attempt < 2:
             # The per-minute character budget is small: wait it out briefly. The
-     
+            # daily one ("try again in 28m") fails at once -- the Play button
+            # then reads the answer with the browser's own voice.
+            m = _RETRY_IN_RE.search(response.text)
+            wait = (float(m[1]) / (1000 if m[2] == "ms" else 1)) if m else 5.0
+            if wait <= 10:
+                time.sleep(wait + 0.5)
+                continue
+        log.warning("Groq TTS failed [%s]: %s", response.status_code, response.text[:400])
+        return None
+    return None
+
+
+# --- Microsoft neural voices (every chat language but Punjabi) -------------------
+#
+# Measured 26 Nov (an answer-style paragraph per language, each recording checked
+# against its text by an audio model): Microsoft's neural voices read the text as
+# written in 9/10 languages, where Orpheus is English-only and skips / repeats on long
+# text, and Gemini TTS changed numbers ("87" -> "87 percent", 1,342 -> 1,00,032 in
+# Kannada) and translated Hinglish into English. The voices stream MP3, so playback
+# starts within about a second instead of after the whole answer is synthesised.
+# They are reached through the `edge-tts` package (the endpoint behind Edge's Read
+# Aloud, no key); the same voices are sold officially as Azure Speech.
+
+EDGE_VOICES = {
+    "en": "en-IN-NeerjaNeural", "hinglish": "hi-IN-SwaraNeural", "hi": "hi-IN-SwaraNeural",
+    "bn": "bn-IN-TanishaaNeural", "mr": "mr-IN-AarohiNeural", "ta": "ta-IN-PallaviNeural",
+    "te": "te-IN-ShrutiNeural", "gu": "gu-IN-DhwaniNeural", "kn": "kn-IN-SapnaNeural",
+    "ml": "ml-IN-SobhanaNeural",
+}
+LANGUAGES = set(EDGE_VOICES) | {"pa"}
+
+
+def prepare(text: str, language: str) -> str:
+    """The text the voice reads, capped at TTS_MAX_CHARS (at a sentence end)."""
+    english = language in ("", "en", "hinglish")
+    return _cap(speakable(text, "en" if english else language), config.TTS_MAX_CHARS)
+
+
+def _cache_get(key: str) -> bytes | None:
+    return _cached_chunk(key)
+
+
+async def _edge_stream(text: str, voice: str):
+    import edge_tts  # imported here: only the voice endpoint needs it
+
+    communicate = edge_tts.Communicate(text, voice, rate=config.TTS_RATE or "+0%")
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio" and chunk.get("data"):
+            yield chunk["data"]
+
+
+def _gemini_tts(text: str) -> bytes | None:
+    """WAV from Gemini TTS -- only for Punjabi, which has no Microsoft voice."""
+    model = (config.TTS_GEMINI_MODEL or "").strip()
+    base, key = config.PROVIDERS.get("gemini", ("", ""))
+    if not model or not key:
+        return None
+    native = (base or "https://generativelanguage.googleapis.com/v1beta/openai").rsplit("/openai", 1)[0]
+    try:
+        response = requests.post(
+            f"{native}/models/{model.removeprefix('models/')}:generateContent", params={"key": key},
+            json={"contents": [{"parts": [{"text": text}]}],
+                  "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
+                      "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}}}},
+            timeout=config.GROQ_TTS_TIMEOUT)
+        if response.status_code != 200:
+            log.warning("Gemini TTS HTTP %s: %s", response.status_code, response.text[:300])
+            return None
+        import base64
+
+        inline = response.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+        pcm = base64.b64decode(inline["data"])
+    except Exception as exc:  # a failed voice falls back to the browser's own
+        log.warning("Gemini TTS failed: %s", exc)
+        return None
+    rate = 24000
+    m = re.search(r"rate=(\d+)", inline.get("mimeType", ""))
+    if m:
+        rate = int(m[1])
+    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
+            + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+            + b"data" + struct.pack("<I", len(pcm)) + pcm)
+
+
+async def speech(text: str, language: str):
+    """(media type, async iterator of audio bytes) for the Play button, or None when no voice
+    could start. The first audio bytes are already fetched, so a failure shows up here
+    (and the browser voice takes over) rather than as a broken stream."""
+    import asyncio
+
+    language = language if language in LANGUAGES else "en"
+    clean = prepare(text, language)
+    if not clean:
+        return None
+    voice = EDGE_VOICES.get(language)
+    if config.TTS_ENGINE == "groq" and language in ("en", "hinglish"):
+        voice = None
+    key = f"{voice or config.TTS_ENGINE}|{language}|{clean}"
+    cached = _cache_get(key)
+    if cached is not None:
+        media = "audio/mpeg" if voice else "audio/wav"
+
+        async def replay():
+            yield cached
+        return media, replay()
+
+    if voice:
+        source = _edge_stream(clean, voice)
+        try:
+            first = await asyncio.wait_for(source.__anext__(), timeout=config.GROQ_TTS_TIMEOUT)
+        except (StopAsyncIteration, Exception) as exc:  # noqa: BLE001 -- any failure = no voice
+            log.warning("Microsoft voice %s failed to start: %s", voice, exc)
+            await source.aclose()
+            return None
+        log.info("TTS: %s, %d chars, streaming", voice, len(clean))
+
+        async def stream():
+            parts = [first]
+            yield first
+            async for chunk in source:
+                parts.append(chunk)
+                yield chunk
+            _store_chunk(key, b"".join(parts))   # complete clips only: replays cost nothing
+        return "audio/mpeg", stream()
+
+    # No streaming voice: Punjabi (Gemini TTS) or English on the Groq voice.
+    audio = await asyncio.to_thread(_gemini_tts if language == "pa" else text_to_speech, clean)
+    if not audio:
+        return None
+    _store_chunk(key, audio)
+    log.info("TTS: %s, %d chars, %s", language, len(clean), "gemini" if language == "pa" else "groq")
+
+    async def whole():
+        yield audio
+    return "audio/wav", whole()

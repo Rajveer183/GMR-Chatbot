@@ -80,6 +80,12 @@ GROQ_TTS_MAX_CHARS = _int("GROQ_TTS_MAX_CHARS")
 GROQ_TTS_CHUNK_CHARS = _int("GROQ_TTS_CHUNK_CHARS")
 GROQ_TTS_TIMEOUT = _float("GROQ_TTS_TIMEOUT")
 GROQ_TTS_CACHE_SIZE = _int("GROQ_TTS_CACHE_SIZE")
+# Play-button voice: "edge" = Microsoft neural voices for every language but Punjabi
+# (accurate, streamed, no quota); "groq" = Orpheus for English (Microsoft for the rest).
+TTS_ENGINE = _env("TTS_ENGINE").lower()
+TTS_MAX_CHARS = _int("TTS_MAX_CHARS")            # longest text read aloud (cut at a sentence)
+TTS_RATE = _env("TTS_RATE")                      # Microsoft voice speed, e.g. +10%
+TTS_GEMINI_MODEL = _env("TTS_GEMINI_MODEL")      # Punjabi (no Microsoft voice); empty = browser voice
 
 # Speech-to-text for the mic with Auto-detect (Whisper detects the spoken language)
 GROQ_STT_MODEL = _env("GROQ_STT_MODEL")

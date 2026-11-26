@@ -845,6 +845,13 @@ export const apiClient = {
     }
   },
 
+  // Play button: registers the text and returns a URL the <audio> element streams from,
+  // so playback starts on the first audio bytes instead of after the whole clip.
+  prepareSpeech: async (text: string, language: string): Promise<string> => {
+    const { url } = (await requestJSON("POST", "/api/text-to-speech/prepare", { text, language })) as { url: string };
+    return `${API_BASE}${url}`;
+  },
+
   // Mic with Auto-detect: the recorded question goes to Groq Whisper, which hears the
   // language itself (the browser recognizer must be told one, so it can't auto-detect).
   speechToText: async (audio: Blob): Promise<{ text: string; language: string }> => {

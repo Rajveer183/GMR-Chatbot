@@ -9,6 +9,7 @@ requests==2.34.2
 python-dotenv==1.2.3
 pyyaml==6.0.3
 redis==8.1.0     # backend/shared/redis_client.py: session cache, response cache, per-session rate limiting
+edge-tts==7.3.1  # shared/tts.py: Play-button voice (Microsoft neural voices, every chat language but Punjabi)
 
 # --- Data ----------------------------------------------------------------------
 pandas==3.0.6

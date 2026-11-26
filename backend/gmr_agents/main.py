@@ -383,25 +383,64 @@ def health() -> dict:
 
 class TextToSpeechRequest(BaseModel):
     text: str
+    language: str | None = "en"   # the answer's language: picks the voice
 
 
-@app.post("/api/text-to-speech")
-def text_to_speech(req: TextToSpeechRequest) -> Response:
-    """Audio for the summary "Play" button (Groq TTS via shared/tts.py)."""
+async def _speech_or_error(text: str, language: str | None):
     from shared import tts
 
-    text = (req.text or "").strip()
+    text = (text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Text must not be empty.")
     if not tts.available():
         raise HTTPException(
             status_code=503,
-            detail="Text-to-speech is not configured: set GROQ_API_KEY in backend/.env and restart the backend.",
+            detail="Text-to-speech is not configured: set TTS_ENGINE / GROQ_API_KEY in backend/.env and restart the backend.",
         )
-    audio = tts.text_to_speech(text)
-    if not audio:
+    result = await tts.speech(text, (language or "en").lower())
+    if result is None:
         raise HTTPException(status_code=502, detail="Text-to-speech service failed -- see backend log for details.")
-    return Response(content=audio, media_type="audio/wav")
+    return result
+
+
+@app.post("/api/text-to-speech")
+async def text_to_speech(req: TextToSpeechRequest) -> Response:
+    """The Play button's audio as one file (shared/tts.py). The app streams it instead
+    (prepare + stream below) so playback starts at once."""
+    media, chunks = await _speech_or_error(req.text, req.language)
+    return Response(content=b"".join([c async for c in chunks]), media_type=media)
+
+
+# Play button streaming: POST the text once, then the <audio> element GETs a URL and starts
+# playing on the first bytes (an <audio> src can't POST a body). Tokens live in memory for
+# an hour -- one backend process, as deployed.
+_SPEECH_TOKENS: "collections.OrderedDict[str, tuple[float, str, str]]" = collections.OrderedDict()
+_SPEECH_TOKENS_LOCK = threading.Lock()
+
+
+@app.post("/api/text-to-speech/prepare")
+def prepare_speech(req: TextToSpeechRequest) -> dict:
+    import secrets
+
+    if not (req.text or "").strip():
+        raise HTTPException(status_code=400, detail="Text must not be empty.")
+    token = secrets.token_urlsafe(16)
+    now = time.time()
+    with _SPEECH_TOKENS_LOCK:
+        _SPEECH_TOKENS[token] = (now, req.text, (req.language or "en").lower())
+        while _SPEECH_TOKENS and (len(_SPEECH_TOKENS) > 500 or next(iter(_SPEECH_TOKENS.values()))[0] < now - 3600):
+            _SPEECH_TOKENS.popitem(last=False)
+    return {"url": f"/api/text-to-speech/stream/{token}"}
+
+
+@app.get("/api/text-to-speech/stream/{token}")
+async def stream_speech(token: str) -> StreamingResponse:
+    with _SPEECH_TOKENS_LOCK:
+        entry = _SPEECH_TOKENS.get(token)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="This audio link has expired -- press Play again.")
+    media, chunks = await _speech_or_error(entry[1], entry[2])
+    return StreamingResponse(chunks, media_type=media, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.post("/api/speech-to-text")

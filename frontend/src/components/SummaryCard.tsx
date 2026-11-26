@@ -44,10 +44,6 @@ function stripMarkdown(text: string) {
   return text.replace(/\*\*(.*?)\*\*/g, "$1").replace(/\[(.*?)\]\((.*?)\)/g, "$1");
 }
 
-// The Groq voice (Orpheus) reads English only: a Hindi / Tamil / ... answer goes
-// to the browser's own voice for that language instead of being read as noise.
-const GROQ_VOICE_LANGS = new Set(["", "en", "hinglish"]);
-
 const browserVoiceAvailable = () => typeof window !== "undefined" && "speechSynthesis" in window;
 
 /**
@@ -110,17 +106,14 @@ export const SummaryCard: React.FC<SummaryCardProps> = ({ summary, interpretedIn
         audioRef.current.pause();
         audioRef.current = null;
       }
-      if (cachedAudioRef.current) {
-        URL.revokeObjectURL(cachedAudioRef.current.url);
-        cachedAudioRef.current = null;
-      }
+      cachedAudioRef.current = null;
     };
   }, []);
 
-  // Text-to-speech now renders through the backend (Groq PlayAI TTS) instead
-  // of the browser's built-in speechSynthesis -- that API's voice quality and
-  // availability varies a lot browser-to-browser, whereas this always sounds
-  // the same and works anywhere `<audio>` does.
+  // The backend voice (shared/tts.py: Microsoft neural voices in every chat language,
+  // Gemini for Punjabi) streams into an <audio> element, so it starts speaking on the
+  // first audio bytes. The browser's speechSynthesis is only the fallback: its voices
+  // depend on the OS (Windows ships no Indian-language voices by default).
   const toggleSpeech = async () => {
     setAudioError(null);
 
@@ -162,32 +155,45 @@ export const SummaryCard: React.FC<SummaryCardProps> = ({ summary, interpretedIn
       return started;
     };
 
-    if (!GROQ_VOICE_LANGS.has(lang ?? "") && readInBrowser()) return;
-
     setLoadingAudio(true);
+    let started = false;
+    let fellBack = false;
+    // Backend voice unavailable (network, service down): read it with the browser's voice.
+    // Both the <audio> error event and the rejected play() can report one failure: act once.
+    const fallBack = (message?: string) => {
+      if (fellBack) return;
+      fellBack = true;
+      audioRef.current?.pause();
+      audioRef.current = null;
+      cachedAudioRef.current = null;
+      setLoadingAudio(false);
+      setPlaying(false);
+      if (!readInBrowser()) setAudioError(message || uiText(lang, "audioFailed"));
+    };
     try {
-      if (cachedAudioRef.current) {
-        URL.revokeObjectURL(cachedAudioRef.current.url);
-        cachedAudioRef.current = null;
-      }
-      const blob = await apiClient.textToSpeech(plainTextSummary);
-      const url = URL.createObjectURL(blob);
+      cachedAudioRef.current = null;
+      const url = await apiClient.prepareSpeech(plainTextSummary, lang || "en");
       cachedAudioRef.current = { text: plainTextSummary, url };
 
       const audio = new Audio(url);
+      audio.preload = "auto";
+      audio.onplaying = () => {
+        started = true;
+        setLoadingAudio(false);
+        setPlaying(true);
+      };
       audio.onended = () => setPlaying(false);
       audio.onerror = () => {
-        setPlaying(false);
-        setAudioError(uiText(lang, "audioPlayFailed"));
+        if (!started) fallBack();
+        else {
+          setPlaying(false);
+          setAudioError(uiText(lang, "audioPlayFailed"));
+        }
       };
       audioRef.current = audio;
       await audio.play();
-      setPlaying(true);
     } catch (err: any) {
-      // Backend voice unavailable (quota, network): read it with the browser's voice instead.
-      if (!readInBrowser()) setAudioError(err?.message || uiText(lang, "audioFailed"));
-    } finally {
-      setLoadingAudio(false);
+      if (!started) fallBack(err?.message);
     }
   };
 

@@ -59,3 +59,37 @@ def test_join_wavs_concatenates_pcm_with_valid_header():
     gap = int(24000 * 0.12) * 2
     assert pcm == a + b"\x00" * gap + b
     assert struct.unpack("<I", out[4:8])[0] == len(out) - 8
+
+
+# --- 26 Nov: other languages keep symbols for their own voice --------------------
+
+def test_speakable_other_languages_get_no_english_words():
+    s = tts.speakable
+    te = s("అక్టోబర్‌లో 48,215 మీటర్లు, సెప్టెంబర్ కంటే 12% ఎక్కువ (3-30 రోజులు, ₹1.2 Cr)", "te")
+    for english in ("percent", " to ", "rupees", "crore", "minus"):
+        assert english not in te
+    assert "12%" in te and "3-30" in te and "₹" in te
+    # comparison signs survive as symbols the voice reads, not deleted
+    assert "≥ 30" in s("ఫిర్యాదులు >= 30 రోజులు", "te")
+    # markup is still stripped in every language
+    assert s("**కాశీ** జోన్_పేరు", "te") == "కాశీ జోన్ పేరు"
+
+
+def test_number_case_ending_hyphen_dropped():
+    # Tamil voice read "2026-இல்" as "2026 minus il".
+    assert tts.speakable("அக்டோபர் 2026-இல் 48,215", "ta") == "அக்டோபர் 2026இல் 48,215"
+    assert tts.speakable("অক্টোবর 2026-এ", "bn") == "অক্টোবর 2026এ"
+    assert "3-30" in tts.speakable("3-30 দিন", "bn")   # number ranges untouched
+
+
+def test_speakable_english_unchanged():
+    assert tts.speakable("12% of 3-30 days", "en") == tts.speakable("12% of 3-30 days")
+    assert "percent" in tts.speakable("12% more", "en")
+
+
+def test_prepare_hinglish_uses_english_rules():
+    assert "percent" in tts.prepare("12% zyada", "hinglish")
+
+
+def test_every_chat_language_has_a_voice():
+    assert tts.LANGUAGES == {"en", "hinglish", "hi", "bn", "mr", "ta", "te", "gu", "pa", "kn", "ml"}
