@@ -348,6 +348,8 @@ def _clean_sql(raw: Any) -> str:
                    f"WHERE month_date >= DATE '{m.group('since') or '2026-06-01'}' GROUP BY month_date "
                    "HAVING COUNT(DISTINCT data_date) >= 10) c)"), text)
     text = _band_total_without_rollup(text)
+    text = _athena_casts(text)
+    text = _athena_rollup_alias(text)
     text = _loss_tie_break(text)
     text = _total_first_limit(text.rstrip(";").strip())
     return text.rstrip(";").strip()
@@ -382,6 +384,96 @@ def _total_first_limit(text: str) -> str:
     if not m or int(m.group(1)) > 100:
         return text
     return text[:m.start(1)] + str(int(m.group(1)) + 1) + text[m.end(1):]
+
+
+_ATHENA_SQL_RE = re.compile(r"\b(?:hes_gold|hes_silver|gmr_wfm_silver)\.", re.IGNORECASE)
+_PG_SQL_RE = re.compile(r"\bpublic\.", re.IGNORECASE)
+_CAST_TYPES = {"double": "DOUBLE", "double precision": "DOUBLE", "float": "DOUBLE", "real": "REAL", "numeric": "DOUBLE",
+               "decimal": "DOUBLE", "int": "INTEGER", "integer": "INTEGER", "bigint": "BIGINT", "date": "DATE",
+               "timestamp": "TIMESTAMP", "text": "VARCHAR", "varchar": "VARCHAR"}
+_CAST_RE = re.compile(r"::\s*(double\s+precision|double|float|real|numeric|decimal|int|integer|bigint|date|timestamp|"
+                      r"text|varchar)\b(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?", re.IGNORECASE)
+
+
+def _mask_strings(text: str) -> str:
+    """Same length, quoted literals blanked -- positions still line up with the original."""
+    return re.sub(r"'(?:[^']|'')*'", lambda m: "'" + " " * (len(m.group(0)) - 2) + "'", text)
+
+
+def _athena_casts(text: str) -> str:
+    """Athena (Trino) has no '::' cast; the entity check sent these back for a full repair round (6 since 12 Nov).
+    x::double -> CAST(x AS DOUBLE) by code, for a column / number / bracketed operand (f(...)::type too)."""
+    if not _ATHENA_SQL_RE.search(text) or _PG_SQL_RE.search(text) or "::" not in text:
+        return text
+    for _ in range(50):
+        masked = _mask_strings(text)
+        m = _CAST_RE.search(masked)
+        if not m:
+            return text
+        end = m.start()
+        i = end
+        while i > 0 and masked[i - 1].isspace():
+            i -= 1
+        stop = i
+        if i and masked[i - 1] == ")":
+            depth, i = 0, i - 1
+            while i >= 0:
+                depth += {")": 1, "(": -1}.get(masked[i], 0)
+                if depth == 0:
+                    break
+                i -= 1
+            if i < 0:
+                return text
+            while i > 0 and (masked[i - 1].isalnum() or masked[i - 1] in "_."):
+                i -= 1                                  # the function name: SUM(x)::double
+        elif i and masked[i - 1] == "'":
+            j = masked.rfind("'", 0, i - 1)
+            if j < 0:
+                return text
+            i = j
+        else:
+            while i > 0 and (masked[i - 1].isalnum() or masked[i - 1] in "_."):
+                i -= 1
+        operand = text[i:stop].strip()
+        if not operand:
+            return text
+        kind = _CAST_TYPES[re.sub(r"\s+", " ", m.group(1).lower())]
+        text = f"{text[:i]}CAST({operand} AS {kind}){text[m.end():]}"
+    return text
+
+
+def _athena_rollup_alias(text: str) -> str:
+    """Athena rejects ORDER BY GROUPING(zone) when the SELECT's CASE label is also aliased zone ('Invalid reference to
+    output of SELECT clause'). The entity check knew the fix (alias it zone_name) but cost a repair round each time
+    (6+ since 12 Nov); rename the label by code in the SELECT that owns the ORDER BY."""
+    if not _ATHENA_SQL_RE.search(text):
+        return text
+    for _ in range(6):
+        masked = _mask_strings(text).lower()
+        changed = False
+        for m in re.finditer(r"\border\s+by\b[^;]*?\bgrouping\s*\(\s*(\w+)\s*\)", masked):
+            col = m.group(1)
+            head = masked[:m.start()]
+            # blank every bracketed span, keeping positions, so the owning SELECT's own label is found
+            prev = None
+            while prev != head:
+                prev = head
+                head = re.sub(r"\([^()]*\)", lambda b: " " * len(b.group(0)), head)
+            sel = head.rfind("select")
+            if sel < 0:
+                continue
+            lab = re.search(rf"\bend\s+as\s+({col})\b", head[sel:])
+            if not lab:
+                continue
+            pos = sel + lab.start(1)
+            if re.search(rf"\b{col}_name\b", masked):
+                continue
+            text = f"{text[:pos]}{col}_name{text[pos + len(col):]}"
+            changed = True
+            break
+        if not changed:
+            return text
+    return text
 
 
 _BAND_TOTAL_RE = re.compile(r"\bNULL\s*,\s*'Total'\s*\)", re.IGNORECASE)

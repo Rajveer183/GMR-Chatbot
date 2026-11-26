@@ -42,6 +42,7 @@ _TIME_BREAKDOWNS = [
      r"(?:month|period_start)"),
 ]
 _PER = {"weekly": "week", "daily": "day", "monthly": "month"}
+_PLACE_RANK_RE = re.compile(r"\b(?:top|bottom|lowest|highest|worst|best|least|most|lagging|leading)\b", re.I)
 # 'weekly summary', 'monthly billing estimate', 'daily average' describe a figure, not one row per period.
 _NOT_BREAKDOWN = (r"(?:summary|report|update|review|meeting|status|off|billing|bill|estimate|rate|run[- ]rate|target|"
                   r"pace|avg|average|mean|limit|cap)\b")
@@ -294,6 +295,8 @@ _WAREHOUSE_RE = re.compile(r"\b(?!(?:a|an|the|each|every|per|by|any|one|this|tha
 _NON_COMM_TYPES = ("'never comm'", "'meter not in communication'")
 _NEVER_COMM_RE = re.compile(r"\bnever[- ]?comm", re.I)
 _NOT_IN_COMM_RE = re.compile(r"\bnot in communication\b", re.I)
+_COMM_ASK_RE = re.compile(r"\bnon[- ]?comm|\bnever[- ]?comm|communicat|\bcomm(?:s)?\s+(?:fail|issue|problem|ticket|complaint)|"
+                          r"\bnot\s+(?:in\s+)?comm(?:unicating)?\b|\boffline\b", re.I)
 _OM_AGEING_RE = re.compile(r"\b(ageing|aging|age bands?|age wise|by age)\b", re.I)
 
 
@@ -323,7 +326,10 @@ def _om_problems(question: str, low: str, asked: str | None = None) -> list[str]
         problems.append("the escalations summary also gives the discom's average days to attend: "
                         "ROUND(SUM(attend_days_sum)::numeric / NULLIF(SUM(attended_count), 0), 2)")
     # The detail snapshot holds every open ticket; the Never / Non-comm card is its two communication types.
-    if "gold_om_open_ticket_detail_snapshot" in low:
+    # Only a communication question needs the two types: the rules send every 'tickets opened / raised / new
+    # complaints' count and trend here too (raised_month). 12-25 Nov: 31 repair rounds on 'O&M tickets opened last
+    # month by zone', 'trend of new complaints', 'tickets increased in November' -- each one a false alarm.
+    if "gold_om_open_ticket_detail_snapshot" in low and _COMM_ASK_RE.search(asked):
         if not any(t in low for t in _NON_COMM_TYPES):
             problems.append("Never / Non-comm reads gold_om_open_ticket_detail_snapshot WHERE complaint_type IN "
                             "('NEVER COMM', 'METER NOT IN COMMUNICATION') -- the table holds every open ticket")
@@ -1633,6 +1639,22 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
             and not re.search(r"\b(other|unknown|unmapped|blank|null|excluding|exclude|without|except)\b", question, re.I)):
         problems.append("the SQL drops meter types the question never excluded (OTHER-Consumer_meter / NULL meter_type) -- "
                         "remove that filter; every meter counts")
+
+    # A place ranking that labels blank places 'Unmapped' ranks that bucket with the real places. 26 Nov: 'Which 5
+    # divisions in Agra have the lowest SAT %' listed UNMAPPED (0%) first. (MDM tables have their own check.)
+    # Outer query only: 'Now only the top zone, by circle' picks the zone in a LIMIT 1 subquery and lists its circles.
+    outer = low
+    while re.search(r"\([^()]*\)", outer):
+        outer = re.sub(r"\([^()]*\)", " x ", outer)
+    outer = outer[outer.rfind("select"):] if "select" in outer else outer
+    if (not technical and _PLACE_RANK_RE.search(question) and "'unmapped'" in low
+            and re.search(r"\border\s+by\b", outer) and re.search(r"\blimit\s+\d{1,2}\b", outer)):
+        col = next((c for c in ("sub_division", "division", "circle", "zone", "discom")
+                    if re.search(rf"\bgroup\s+by\b[^;]*?\b{c}\b", low)), None)
+        if col and not re.search(rf"\b{col}\s*\)?\s*(?:is\s+not\s+null|<>\s*''|!=\s*'')|"
+                                 rf"nullif\s*\(\s*(?:trim\s*\(\s*)?{col}\s*\)?\s*,\s*''\s*\)\s*is\s+not\s+null", low):
+            problems.append(f"a {col.replace('_', ' ')} ranking ranks real places only: add WHERE NULLIF(TRIM({col}), '') "
+                            f"IS NOT NULL (an 'Unmapped' bucket is not a {col.replace('_', ' ')})")
 
     # 'Revenue not realized ageing' is the SAT-done-PMPM-uncollected snapshot. Live 26 Oct: 'revenue not realized
     # ageing project wise' read the current-stage table (1,019,165 instead of 157,979).

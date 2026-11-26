@@ -132,6 +132,17 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         parts.append("DATA NOTE: every table used is a CURRENT snapshot with no history, so the month-wise / day-wise "
                      "/ trend split asked for is not stored. Say so in the first sentence, then give the current "
                      "figures as on the latest refresh.")
+    # Only still-open tickets keep a raised month (closed tickets keep no raised date). 26 Nov: 'How many O&M
+    # complaints were registered in Triveni in October' gave 17,484 as every complaint registered -- they are the
+    # October tickets still open today. The rule says to say so; the writer dropped it.
+    sql_low = str(plan.get("sql") or "").lower()
+    if ("gold_om_open_ticket_detail_snapshot" in sql_low and "raised_month" in sql_low
+            and not re.search(r"\b(open|pending|unresolved|outstanding|still)\b", state["question"], re.I)):
+        parts.append("DATA NOTE: only tickets that are still OPEN keep their raised month (a closed ticket keeps no "
+                     "raised date). So each figure is the tickets raised in that period THAT ARE STILL OPEN today; the "
+                     "full number raised (open + closed) is not stored. Word it as '<N> tickets raised in <period> are "
+                     "still open' and add that tickets already closed are not counted. Never write that all tickets "
+                     "raised are still open, and never call the figure the total registered.")
     spans = month_spans(plan, result.get("result"))   # partial first / last month of a rolling window
     facts = result_facts(result.get("result"), spans=spans)
     parts.append(f"RESULT ({n} row(s){more}; total available: {result.get('group_count')}):\n"
