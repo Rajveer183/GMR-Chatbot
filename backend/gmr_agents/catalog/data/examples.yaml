@@ -5973,3 +5973,54 @@ examples:
       FROM hes_silver."block_usage$partitions"
       GROUP BY partition.data_date
       ORDER BY data_date
+
+  # ---- Admin-entered figures (26 Nov 2026): public.cluster_meter_status and public.installation_contracts,
+  # typed in on the WFM dashboard's admin pages (no KPI card reads them). Verified live 26 Nov 2026.
+  - q: ["How many meters are unsynced or stuck with installation partners in each cluster?", "unsynced meters cluster wise", "meters stuck with installation partners", "how many meters are not synced in Kashi"]
+    note: "Hand-entered per cluster (outside SmartEMS): give the figures as entered with the last-updated date; NULL = not entered yet (never 0). No history, no zone split. Never show updated_by."
+    sql: |
+      SELECT CASE WHEN GROUPING(cluster) = 1 THEN 'Total' ELSE INITCAP(cluster) END AS cluster,
+             SUM(unsynced_meters) AS unsynced_meters,
+             SUM(meters_with_partners) AS meters_with_partners,
+             MAX((updated_at AT TIME ZONE 'Asia/Kolkata')::date) AS last_updated
+      FROM public.cluster_meter_status
+      GROUP BY ROLLUP (cluster)
+      ORDER BY GROUPING(cluster), cluster
+
+  - q: ["Contracted vs installed meters by category for each sub-division under contract", "installation contract vs installed", "how much of the contract is installed", "balance to install against contract"]
+    note: "One contract row per sub-division (only the ones entered). Installed = MI progress all time, joined on LOWER(TRIM()) place columns; consumer types via inventory_meter_type '<TYPE>-Consumer_meter', DT / feeder via progress_category. Installed may exceed contracted -- say 'above contract', never a negative balance."
+    sql: |
+      WITH inst AS (
+          SELECT LOWER(TRIM(project)) AS project, LOWER(TRIM(zone)) AS zone, LOWER(TRIM(circle)) AS circle,
+                 LOWER(TRIM(division)) AS division, LOWER(TRIM(sub_division)) AS sub_division,
+                 SUM(meter_count) FILTER (WHERE progress_category = 'CONSUMER' AND inventory_meter_type = '1PH-Consumer_meter') AS i_1ph,
+                 SUM(meter_count) FILTER (WHERE progress_category = 'CONSUMER' AND inventory_meter_type = '3PH-Consumer_meter') AS i_3ph,
+                 SUM(meter_count) FILTER (WHERE progress_category = 'CONSUMER' AND inventory_meter_type = 'LTCT-Consumer_meter') AS i_ltct,
+                 SUM(meter_count) FILTER (WHERE progress_category = 'CONSUMER' AND inventory_meter_type = 'HTCT-Consumer_meter') AS i_htct,
+                 SUM(meter_count) FILTER (WHERE progress_category = 'DT') AS i_dt,
+                 SUM(meter_count) FILTER (WHERE progress_category = 'FEEDER') AS i_feeder
+          FROM public.gold_mi_installation_month_agg
+          WHERE has_meter_serial AND progress_category IS NOT NULL AND NOT is_replacement
+          GROUP BY 1, 2, 3, 4, 5
+      )
+      SELECT c.discom, c.project, c.sub_division, c.end_date,
+             c.consumer_1ph AS contracted_1ph, COALESCE(i.i_1ph, 0) AS installed_1ph,
+             c.consumer_3ph AS contracted_3ph, COALESCE(i.i_3ph, 0) AS installed_3ph,
+             c.consumer_ltct AS contracted_ltct, COALESCE(i.i_ltct, 0) AS installed_ltct,
+             c.consumer_htct AS contracted_htct, COALESCE(i.i_htct, 0) AS installed_htct,
+             c.dt AS contracted_dt, COALESCE(i.i_dt, 0) AS installed_dt,
+             c.feeder AS contracted_feeder, COALESCE(i.i_feeder, 0) AS installed_feeder
+      FROM public.installation_contracts c
+      LEFT JOIN inst i
+        ON i.project = LOWER(TRIM(c.project)) AND i.zone = LOWER(TRIM(c.zone)) AND i.circle = LOWER(TRIM(c.circle))
+       AND i.division = LOWER(TRIM(c.division)) AND i.sub_division = LOWER(TRIM(c.sub_division))
+      ORDER BY c.discom, c.project, c.sub_division
+
+  - q: ["When does the installation contract end and how many days are left?", "project end date for each sub-division", "contract deadline", "which contracts are past their end date"]
+    note: "end_date = the contract's project end date; days left = end_date - IST today (negative = past the end date, say 'ended N days ago')."
+    sql: |
+      SELECT discom, project, zone, division, sub_division, contract_date, end_date,
+             end_date - (NOW() AT TIME ZONE 'Asia/Kolkata')::date AS days_left,
+             consumer_1ph + consumer_3ph + consumer_ltct + consumer_htct + dt + feeder AS contracted_meters
+      FROM public.installation_contracts
+      ORDER BY end_date, discom, project, sub_division

@@ -217,6 +217,10 @@ wfm_postgres_tables:
   # "SAT completions per month" had no single-engine path: the planner mixed engines and gave up,
   # or counted gold_mi_sat_invoice_day_agg by its INSTALLATION date and called that SAT.
   - milestone_config
+  # Admin-entered figures (26 Nov 2026, on request): typed in on the WFM dashboard's admin pages
+  # (gmr-backend /api/v1/cluster-meter-status and /api/v1/installation-contracts); no KPI card reads them.
+  - cluster_meter_status
+  - installation_contracts
   # Newer O&M gold tables (added 2026-10-03 on request; not yet read by the
   # dashboard KPI code in the local WFM repo as of 2026-09-24).
   - gold_om_closed_tickets_day_agg
@@ -252,6 +256,19 @@ column_hints:
     Which entity type (Feeder/DT/Consumer) this row's INSTALLATION PROGRESS is categorized under -- a meter that has
     actually been installed, not just received. "DT" means DTR here.
   "gold_mi_installation_month_agg.progress_category": *hint3
+  "cluster_meter_status.cluster": Cluster = project name, lower-case ('agra', 'kashi', 'triveni').
+  "cluster_meter_status.unsynced_meters": >-
+    Smart meters not yet synced (hand-entered per cluster); NULL = not entered yet, not zero.
+  "cluster_meter_status.meters_with_partners": >-
+    Meters stuck with the installation partners (hand-entered per cluster); NULL = not entered yet, not zero.
+  "cluster_meter_status.updated_by": Internal user id of who last saved -- never show it.
+  "installation_contracts.end_date": Project end date of this sub-division's contract (the deadline).
+  "installation_contracts.consumer_1ph": >-
+    Contracted consumer 1-phase meters; installed counterpart = progress_category 'CONSUMER' AND
+    inventory_meter_type '1PH-Consumer_meter' (3ph/ltct/htct likewise).
+  "installation_contracts.dt": Contracted DT (DTR) meters; installed counterpart = progress_category 'DT'.
+  "installation_contracts.feeder": Contracted feeder meters; installed counterpart = progress_category 'FEEDER'.
+  "installation_contracts.updated_by": Internal user id of who last saved -- never show it.
   # "mf" verified live against real data before adding, not assumed: real
   # distinct values on feeder_loss.mf run 0, 1, 30, 40...32000 (classic
   # CT/PT multiplying-factor magnitudes for feeder/DT-level meters, which
@@ -782,6 +799,15 @@ column_hints:
 # In" read as the status they actually are. Keyed (table_name, column_name),
 # consulted in refresh() when building each Athena column's ColumnMeta.
 header_label_overrides:
+  "cluster_meter_status.unsynced_meters": Unsynced Meters
+  "cluster_meter_status.meters_with_partners": Meters Stuck With Installation Partners
+  "installation_contracts.consumer_1ph": Contracted Consumer 1-PH
+  "installation_contracts.consumer_3ph": Contracted Consumer 3-PH
+  "installation_contracts.consumer_ltct": Contracted Consumer LTCT
+  "installation_contracts.consumer_htct": Contracted Consumer HTCT
+  "installation_contracts.dt": Contracted DT
+  "installation_contracts.feeder": Contracted Feeder
+  "installation_contracts.end_date": Project End Date
   "mapping_audit.declared_feeder": Index-based Feeder
   "mapping_audit.auto_feeder": AI-based Feeder
   "mapping_audit.best_feeder": Best Evidence Feeder
@@ -1019,6 +1045,15 @@ table_descriptions:
     SUM(meter_count) per LOWER(project), sat_stage) of batches whose sat_date falls in it, joined on LOWER(project) AND
     sat_number = 'SAT-' || sat_stage. Batches with no sat_date are undated (say so). Use this table with Postgres
     tables; with Athena tables (sat_meter_mappings, unified_installations) use sat_milestones.
+  cluster_meter_status: >-
+    Hand-entered per-cluster figures (one row per cluster = project: agra, kashi, triveni) kept outside SmartEMS:
+    unsynced_meters (smart meters not yet synced) and meters_with_partners (meters stuck with the installation
+    partners), with updated_at. NULL = not entered yet, never zero. Not dated history -- only the latest figure.
+  installation_contracts: >-
+    What each DISCOM contracted GMR to install, one row per sub-division (discom, project, zone, circle, division,
+    sub_division as typed, e.g. 'DVVNL' / 'AGRA'), with contract_date, end_date (project end date) and contracted
+    quantities consumer_1ph, consumer_3ph, consumer_ltct, consumer_htct, dt, feeder. Compare with installed meters
+    from gold_mi_installation_month_agg by joining the place columns on LOWER(TRIM(...)).
   gold_om_closed_tickets_day_agg: >-
     O&M tickets closed per day (closed_date) by place, feeder, dtr, category (CONSUMER / DT / FEEDER), meter_type,
     complaint_type -- the Ticket Closed Analysis card, every category; SUM(closed_tickets). Place values lower-case.

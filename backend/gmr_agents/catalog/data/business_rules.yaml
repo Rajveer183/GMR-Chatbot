@@ -758,6 +758,64 @@ topics:
         FROM public.gold_dashboard_stats_snapshot
         WHERE singleton
 
+  # Admin-entered figures (26 Nov 2026): typed in on the WFM dashboard's admin pages, read by no KPI card.
+  cluster_meter_status:
+    domain: wfm
+    title: "Unsynced meters and meters stuck with partners (hand-entered)"
+    description: "Hand-entered counts of unsynced smart meters (not yet synced) and meters stuck with partners, and when the team last updated them."
+    keywords: [unsynced, unsynced meters, not synced, not yet synced, sync pending, meters not synced, stuck with partners, meters with partners, meters lying with partner, vendor ke paas, partner ke paas]
+    tables: [cluster_meter_status]
+    answer_notes:
+      - "These figures are typed in by the team per cluster (kept outside SmartEMS), not computed from meter data: say they are as entered and give the last-updated date (updated_at, IST)."
+      - "A NULL figure has not been entered yet -- say 'not entered', never 0. There is no history: only the current figure, so no trend or month-wise view."
+    rules:
+      - "public.cluster_meter_status: one row per cluster -- cluster ('agra','kashi','triveni' = the project), unsynced_meters, meters_with_partners, updated_at (timestamptz; show (updated_at AT TIME ZONE 'Asia/Kolkata')::date). Never select updated_by."
+      - "Cluster filter: LOWER(TRIM(cluster)) = 'kashi'. Varanasi/PuVVNL questions = kashi + triveni. Total across clusters = SUM(...) with a 'Total' ROLLUP row; a NULL in any cluster means the total is incomplete -- say which cluster is missing."
+      - "No zone / circle / division split exists -- for a zone ask, give the cluster figure and say it is entered per cluster only."
+    example:
+      question: "How many meters are unsynced or stuck with installation partners in each cluster?"
+      sql: |
+        SELECT CASE WHEN GROUPING(cluster) = 1 THEN 'Total' ELSE INITCAP(cluster) END AS cluster,
+               SUM(unsynced_meters) AS unsynced_meters,
+               SUM(meters_with_partners) AS meters_with_partners,
+               MAX((updated_at AT TIME ZONE 'Asia/Kolkata')::date) AS last_updated
+        FROM public.cluster_meter_status
+        GROUP BY ROLLUP (cluster)
+        ORDER BY GROUPING(cluster), cluster
+
+  installation_contracts:
+    domain: wfm
+    title: "DISCOM contracts: contracted quantity, balance and end date"
+    description: "Contract rows per sub-division: contracted quantities by meter category, contract date and end date (deadline), and the balance still left against the contract."
+    keywords: [contract, contracted, contracts, contracted quantity, contract quantity, awarded, against contract, balance against contract, contract balance, project end date, contract end date, deadline, contract end, contract date]
+    tables: [installation_contracts, gold_mi_installation_month_agg]
+    answer_notes:
+      - "Contracts are entered on the admin page one sub-division at a time; only sub-divisions with a contract row have a contracted quantity -- say how many contract rows exist and never extrapolate a programme-wide target from them."
+      - "Installed can exceed contracted (the entered quantities may be partial): show the excess as 'above contract', never as a negative balance."
+    rules:
+      - "public.installation_contracts: one row per sub-division -- discom ('DVVNL'), project ('AGRA'), zone, circle, division, sub_division (as typed, upper-case), contract_date (may be NULL), end_date, remarks, consumer_1ph, consumer_3ph, consumer_ltct, consumer_htct, dt, feeder (contracted counts). Contracted total = the six added. Never select id or updated_by."
+      - "Installed counterpart = MI progress (public.gold_mi_installation_month_agg WHERE has_meter_serial AND progress_category IS NOT NULL AND NOT is_replacement, all time), grouped by place and joined on LOWER(TRIM(...)) of project, zone, circle, division, sub_division (the gold table is lower-case). consumer_1ph = progress_category 'CONSUMER' AND inventory_meter_type '1PH-Consumer_meter' (3PH / LTCT / HTCT likewise); dt = progress_category 'DT'; feeder = progress_category 'FEEDER'."
+      - "Balance to install = GREATEST(contracted - installed, 0); % done = installed / NULLIF(contracted, 0) * 100. Days left = end_date - IST today (negative = past the end date)."
+    example:
+      question: "Contracted vs installed meters for each sub-division under contract"
+      sql: |
+        WITH inst AS (
+            SELECT LOWER(TRIM(project)) AS project, LOWER(TRIM(zone)) AS zone, LOWER(TRIM(circle)) AS circle,
+                   LOWER(TRIM(division)) AS division, LOWER(TRIM(sub_division)) AS sub_division,
+                   SUM(meter_count) AS installed
+            FROM public.gold_mi_installation_month_agg
+            WHERE has_meter_serial AND progress_category IS NOT NULL AND NOT is_replacement
+            GROUP BY 1, 2, 3, 4, 5
+        )
+        SELECT c.discom, c.project, c.sub_division, c.end_date,
+               c.consumer_1ph + c.consumer_3ph + c.consumer_ltct + c.consumer_htct + c.dt + c.feeder AS contracted,
+               COALESCE(i.installed, 0) AS installed
+        FROM public.installation_contracts c
+        LEFT JOIN inst i
+          ON i.project = LOWER(TRIM(c.project)) AND i.zone = LOWER(TRIM(c.zone)) AND i.circle = LOWER(TRIM(c.circle))
+         AND i.division = LOWER(TRIM(c.division)) AND i.sub_division = LOWER(TRIM(c.sub_division))
+        ORDER BY c.discom, c.project, c.sub_division
+
   meter_lookup:
     domain: wfm
     title: "Single meter / consumer / ticket lookup"

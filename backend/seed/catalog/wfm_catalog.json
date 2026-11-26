@@ -1,5 +1,5 @@
 {
-  "built_at": 1795671054.5337553,
+  "built_at": 1795674697.5987108,
   "allowlist": [
     "gmr_wfm_silver.sat_meter_mappings",
     "gmr_wfm_silver.sat_milestones",
@@ -13,6 +13,7 @@
     "gmr_wfm_silver.unified_non_qc_complaints",
     "gmr_wfm_silver.unified_smart_meter_asset",
     "gmr_wfm_silver.unified_smart_meter_inventory",
+    "postgres:cluster_meter_status",
     "postgres:geography_nodes",
     "postgres:gold_dashboard_stats_snapshot",
     "postgres:gold_inventory_monthly_balance",
@@ -40,6 +41,7 @@
     "postgres:gold_om_technician_productivity_day_agg",
     "postgres:gold_om_technician_productivity_month_agg",
     "postgres:gold_revenue_ageing_snapshot",
+    "postgres:installation_contracts",
     "postgres:milestone_config",
     "postgres:revenue_receivables",
     "postgres:sat_eligibility_config"
@@ -9771,6 +9773,240 @@
           "sql_type": "integer",
           "header_label": "Version",
           "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "cluster_meter_status",
+      "database": "gmr-wfm",
+      "domain": "wfm",
+      "row_count": 3,
+      "engine": "postgres",
+      "columns": [
+        {
+          "table_name": "cluster_meter_status",
+          "column_name": "cluster",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Cluster",
+          "sample_values": [
+            "agra",
+            "kashi",
+            "triveni"
+          ]
+        },
+        {
+          "table_name": "cluster_meter_status",
+          "column_name": "unsynced_meters",
+          "role": "measure",
+          "sql_type": "integer",
+          "header_label": "Unsynced Meters",
+          "sample_values": null
+        },
+        {
+          "table_name": "cluster_meter_status",
+          "column_name": "meters_with_partners",
+          "role": "measure",
+          "sql_type": "integer",
+          "header_label": "Meters With Partners",
+          "sample_values": null
+        },
+        {
+          "table_name": "cluster_meter_status",
+          "column_name": "updated_at",
+          "role": "date",
+          "sql_type": "timestamp with time zone",
+          "header_label": "Updated At",
+          "sample_values": null
+        },
+        {
+          "table_name": "cluster_meter_status",
+          "column_name": "updated_by",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Updated By",
+          "sample_values": [
+            "54eeb6d9-4543-4e36-8f4d-f6c4bea0ffb7"
+          ]
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "installation_contracts",
+      "database": "gmr-wfm",
+      "domain": "wfm",
+      "row_count": 1,
+      "engine": "postgres",
+      "columns": [
+        {
+          "table_name": "installation_contracts",
+          "column_name": "id",
+          "role": "dimension",
+          "sql_type": "uuid",
+          "header_label": "Id",
+          "sample_values": [
+            "e59fa9aa-3de2-4926-9b3f-17a33f5d8072"
+          ]
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "discom",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Discom",
+          "sample_values": [
+            "DVVNL"
+          ]
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "project",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Project",
+          "sample_values": [
+            "AGRA"
+          ]
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Zone",
+          "sample_values": [
+            "ALIGARH"
+          ]
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Circle",
+          "sample_values": [
+            "EDC I ALIGARH"
+          ]
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Division",
+          "sample_values": [
+            "EDD I ALIGARH"
+          ]
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Sub Division",
+          "sample_values": [
+            "2112411-EDSD I GABHANA"
+          ]
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "contract_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Contract Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "end_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "End Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "remarks",
+          "role": "free_text",
+          "sql_type": "text",
+          "header_label": "Remarks",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "consumer_1ph",
+          "role": "measure",
+          "sql_type": "integer",
+          "header_label": "Consumer 1Ph",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "consumer_3ph",
+          "role": "measure",
+          "sql_type": "integer",
+          "header_label": "Consumer 3Ph",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "consumer_ltct",
+          "role": "measure",
+          "sql_type": "integer",
+          "header_label": "Consumer Ltct",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "consumer_htct",
+          "role": "measure",
+          "sql_type": "integer",
+          "header_label": "Consumer Htct",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "dt",
+          "role": "measure",
+          "sql_type": "integer",
+          "header_label": "Dt",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "feeder",
+          "role": "measure",
+          "sql_type": "integer",
+          "header_label": "Feeder",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "created_at",
+          "role": "date",
+          "sql_type": "timestamp with time zone",
+          "header_label": "Created At",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "updated_at",
+          "role": "date",
+          "sql_type": "timestamp with time zone",
+          "header_label": "Updated At",
+          "sample_values": null
+        },
+        {
+          "table_name": "installation_contracts",
+          "column_name": "updated_by",
+          "role": "dimension",
+          "sql_type": "character varying",
+          "header_label": "Updated By",
+          "sample_values": [
+            "54eeb6d9-4543-4e36-8f4d-f6c4bea0ffb7"
+          ]
         }
       ],
       "join_candidates": []
