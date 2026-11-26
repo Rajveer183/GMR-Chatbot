@@ -3569,7 +3569,7 @@ examples:
       LIMIT 10
 
   - q: ["What % of consumers have load violation?", "% consumers with load violation", "consumers exceeding sanctioned load", "how many consumers have max demand above sanctioned load"]
-    note: "load_violation holds violators only (MD > 1.6 x sanctioned load); the denominator is SUM(assessed_meters) of load_assessed_consumers under the same filters."
+    note: "load_violation holds violators only (MD above sanctioned load, more than 100%); the denominator is SUM(assessed_meters) of load_assessed_consumers under the same filters."
     sql: |
       WITH m AS (SELECT MAX(month_date) AS mon FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c),
            v AS (SELECT COUNT(DISTINCT meter_no) AS violators FROM hes_gold.load_violation WHERE data_date = (SELECT mon FROM m)),
@@ -4488,18 +4488,18 @@ examples:
     note: "Number of Outages (Frequency) / Feeders with Maximum Outages cards: outage_ranking, category = 'feeder' (the board opens on Feeder), meters with < 5 outages left out (NOT below_min_outages), top 10 by outage_count. A feeder row with no feeder_code is labelled by its meter_no. July top: 44413310417TRN 200 outages."
     sql: |
       SELECT data_date AS data_month, COALESCE(feeder_code, meter_no) AS feeder, meter_no, zone, circle,
-             outage_count, total_duration_min, avg_duration_min, days_with_outage
+             outage_count, ROUND(total_duration_min / 60.0, 2) AS outage_hours, days_with_outage
       FROM hes_gold.outage_ranking
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
         AND category = 'feeder' AND NOT below_min_outages
       ORDER BY outage_count DESC
       LIMIT 10
 
-  - q: ["Top 10 feeders by duration of outages", "duration of outages in minutes", "feeders with the longest total outage time"]
-    note: "Duration of Outages (Minutes) card: same list sorted on total_duration_min. July top: 21703224804SIK 21,035 min over 61 outages."
+  - q: ["Top 10 feeders by duration of outages", "duration of outages in hours", "feeders with the longest total outage time"]
+    note: "Duration of Outages card (shown in HOURS since 26 Nov 2026; the table keeps minutes): same list sorted on total_duration_min. July top: 21703224804SIK 350.58 h (21,035 min) over 61 outages."
     sql: |
       SELECT data_date AS data_month, COALESCE(feeder_code, meter_no) AS feeder, meter_no, zone, circle,
-             total_duration_min, outage_count, avg_duration_min, max_duration_min
+             ROUND(total_duration_min / 60.0, 2) AS outage_hours, outage_count, ROUND(max_duration_min / 60.0, 2) AS longest_outage_hours
       FROM hes_gold.outage_ranking
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
         AND category = 'feeder' AND NOT below_min_outages
@@ -4521,7 +4521,7 @@ examples:
     note: "Category dropdown 'DT' = category 'dt_meter', labelled by dtr_code. July top: BGW/PMS/DT021 194 outages."
     sql: |
       SELECT data_date AS data_month, COALESCE(dtr_code, meter_no) AS dt, meter_no, zone, circle,
-             outage_count, total_duration_min, avg_duration_min
+             outage_count, ROUND(total_duration_min / 60.0, 2) AS outage_hours
       FROM hes_gold.outage_ranking
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
         AND category = 'dt_meter' AND NOT below_min_outages
@@ -4532,21 +4532,21 @@ examples:
     note: "Project filter on outage_ranking = cluster. July Triveni top: 44413310417TRN 200, 44421310618LGJ 179."
     sql: |
       SELECT data_date AS data_month, COALESCE(feeder_code, meter_no) AS feeder, meter_no, zone, circle,
-             outage_count, total_duration_min
+             outage_count, ROUND(total_duration_min / 60.0, 2) AS outage_hours
       FROM hes_gold.outage_ranking
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
         AND category = 'feeder' AND NOT below_min_outages AND LOWER(cluster) = 'triveni'
       ORDER BY outage_count DESC
       LIMIT 10
 
-  - q: ["Feeder outages month-wise", "number of outages by month", "total outage minutes month on month"]
-    note: "Feeder meters' own outages per month (never add categories: one outage shows on the feeder, its DTs and consumers). June = Agra (DVVNL) only, 6 days; July = all, 12 days; no August rows."
+  - q: ["Feeder outages month-wise", "number of outages by month", "total outage hours month on month"]
+    note: "Feeder meters' own outages per month (never add categories: one outage shows on the feeder, its DTs and consumers). June = Agra (DVVNL) only, 6 days; July = all projects; August = Kashi, a few days; no September; October = Kashi only, from the meters' power-fail / restore events. Say the months cover different projects -- not a trend."
     sql: |
-      SELECT data_date AS data_month, COUNT(*) AS feeder_meters_with_outage, SUM(outage_count) AS outages,
-             ROUND(SUM(total_duration_min), 0) AS outage_minutes,
-             ROUND(SUM(total_duration_min) / NULLIF(SUM(outage_count), 0), 2) AS avg_minutes_per_outage
+      SELECT data_date AS data_month, array_join(array_sort(array_agg(DISTINCT cluster)), ', ') AS projects,
+             COUNT(*) AS feeder_meters_with_outage, SUM(outage_count) AS outages,
+             ROUND(SUM(total_duration_min) / 60.0, 2) AS outage_hours
       FROM hes_gold.outage_ranking
-      WHERE category = 'feeder' AND data_date BETWEEN DATE '2026-06-01' AND DATE '2026-08-01'
+      WHERE category = 'feeder'
       GROUP BY data_date
       ORDER BY data_date
 
@@ -5225,10 +5225,11 @@ examples:
       ORDER BY month_date
 
   - q: ["Areas with highest theft risk", "theft risk by circle", "where is theft risk highest"]
-    note: "July's roll-up holds theft-suspect flags only (diversion_flag false on every row) -- say so."
+    note: "Theft suspects + load-diversion suspects per area (risk_type 'Theft only' / 'Diversion only' / 'Theft + Diversion'). July: 1,652,038 diversion only, 8,533 both, 1,504 theft only; June / August are diversion only (no theft suspects)."
     sql: |
       SELECT MAX(data_date) AS data_month, circle, COUNT(DISTINCT meter_no) AS at_risk_meters,
-             COUNT_IF(theft_flag) AS theft_flagged, COUNT_IF(diversion_flag) AS diversion_flagged
+             COUNT_IF(theft_flag) AS theft_flagged, COUNT_IF(diversion_flag) AS diversion_flagged,
+             COUNT_IF(theft_flag AND diversion_flag) AS both_flags
       FROM hes_gold.theft_risk_by_area
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
         AND circle IS NOT NULL
@@ -5246,17 +5247,18 @@ examples:
       ORDER BY 3 DESC
 
   - q: ["% reduction in theft events", "reduction in theft", "theft reduction this month vs last month"]
-    note: "July vs June: June had 0 suspects, so reduction_pct is NULL (no baseline) -- give both counts. Never AVG(reduction_pct)."
+    note: "July vs June: June had 0 suspects, so reduction_pct is NULL (no baseline) -- give both counts, and the board's Added / Removed this month (July: 10,037 added, 0 removed). Never AVG(reduction_pct)."
     sql: |
       SELECT MAX(data_date) AS data_month, MAX(prev_period) AS compared_with,
              SUM(prev_suspects) AS prev_suspects, SUM(curr_suspects) AS curr_suspects,
+             SUM(new_suspects) AS added_this_month, SUM(cleared_suspects) AS removed_this_month,
              SUM(prev_suspects) - SUM(curr_suspects) AS reduction,
              ROUND((SUM(prev_suspects) - SUM(curr_suspects)) * 100.0 / NULLIF(SUM(prev_suspects), 0), 2) AS reduction_pct
       FROM hes_gold.theft_reduction_trend
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
 
   - q: ["Total anomalies detected by anomaly type", "total anomalies detected", "anomalies by type", "how many meters flagged per anomaly type"]
-    note: "SUM(distinct_meters) per anomaly_type. July has no Load_Diversion / MD_Breach_Risk / Consumers_With_Load_Violation rows (stale roll-up)."
+    note: "SUM(distinct_meters) per anomaly_type; a meter flagged by two checks counts in both (total = anomaly flags). 14 checks since 23 Nov 2026 incl. Phase_Missing and Tamper_Events (Kashi only); hidden outage pockets and meters stopped communicating are no longer checks. July: Consumption_Spike_Drop 1,958,618, Load_Diversion 1,660,571, MD_Breach_Risk 863,367."
     sql: |
       SELECT MAX(data_date) AS data_month, anomaly_type, SUM(distinct_meters) AS meters_flagged
       FROM hes_gold.total_anomalies_detected
@@ -6024,3 +6026,158 @@ examples:
              consumer_1ph + consumer_3ph + consumer_ltct + consumer_htct + dt + feeder AS contracted_meters
       FROM public.installation_contracts
       ORDER BY end_date, discom, project, sub_division
+
+  - q: ["How many DTs have how many consumers?", "consumers per DT", "DT-wise consumer count", "distribution of consumers across DTs", "how many consumers are connected to each DT"]
+    note: "DT -> consumer mapping (dashboard rule): a DT = a dtr_code with a DT meter; its consumers = CONSUMER meters carrying that dtr_code. Bands of consumers per DT; 'No consumer mapped' = metered DTs no consumer meter points to."
+    sql: |
+      WITH dt AS (SELECT dtr_code FROM hes_gold.dim_meter WHERE category = 'dt_meter' AND dtr_code IS NOT NULL GROUP BY dtr_code),
+           c AS (SELECT dtr_code, COUNT(*) AS consumers FROM hes_gold.dim_meter
+                 WHERE meter_type = 'CONSUMER' AND dtr_code IS NOT NULL GROUP BY dtr_code),
+           j AS (SELECT dt.dtr_code, COALESCE(c.consumers, 0) AS consumers FROM dt LEFT JOIN c ON c.dtr_code = dt.dtr_code)
+      SELECT CASE WHEN consumers = 0 THEN 'No consumer mapped' WHEN consumers <= 10 THEN '1-10' WHEN consumers <= 25 THEN '11-25'
+                  WHEN consumers <= 50 THEN '26-50' WHEN consumers <= 100 THEN '51-100' WHEN consumers <= 200 THEN '101-200'
+                  WHEN consumers <= 500 THEN '201-500' ELSE 'Above 500' END AS consumers_per_dt,
+             COUNT(*) AS dts, SUM(consumers) AS consumer_meters
+      FROM j
+      GROUP BY 1
+      ORDER BY MIN(consumers)
+
+  - q: ["Show the consumers connected to DT CHI/CHE/DT087", "consumers on DT meter AL1602143", "which consumers are under this transformer", "how many consumers does DT X feed"]
+    note: "One DT's consumers: the DT row LEFT JOIN its CONSUMER meters, so a DT with none still returns 0 (the DT meter itself is never counted as a consumer). DT meter serial -> its dtr_code from dim_meter."
+    sql: |
+      WITH d AS (SELECT dtr_code, MAX(dtr_name) AS dtr_name, MIN(meter_no) AS dt_meter_no, MAX(feeder_code) AS feeder_code,
+                        MAX(cluster) AS project
+                 FROM hes_gold.dim_meter
+                 WHERE category = 'dt_meter' AND dtr_code = (SELECT MAX(dtr_code) FROM hes_gold.dim_meter WHERE meter_no = 'AL1602143')
+                 GROUP BY dtr_code)
+      SELECT d.dtr_code, d.dtr_name, d.dt_meter_no, d.feeder_code, d.project, COUNT(c.meter_no) AS consumer_meters,
+             COUNT_IF(c.category = 'consumer_1_phase') AS one_phase, COUNT_IF(c.category = 'consumer_3_phase') AS three_phase,
+             COUNT_IF(c.category = 'consumer_ht') AS ht
+      FROM d
+      LEFT JOIN hes_gold.dim_meter c ON c.dtr_code = d.dtr_code AND c.meter_type = 'CONSUMER'
+      GROUP BY d.dtr_code, d.dtr_name, d.dt_meter_no, d.feeder_code, d.project
+
+  - q: ["Which consumers on DT meter AL1602143 violated their sanctioned load?", "consumers of this DT with load violation", "load violators under DT X"]
+    note: "Violators on a DT: load_violation by the DT's dtr_code (from dim_meter for a DT meter serial) -- never meter_no = the DT serial (DT meters are not assessed). Every load_violation row is a violator (MD above sanctioned load)."
+    sql: |
+      SELECT data_date AS data_month, meter_no, category, sanctioned_load_kw, md_kw, excess_kw, excess_pct
+      FROM hes_gold.load_violation
+      WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+        AND dtr_code = (SELECT MAX(dtr_code) FROM hes_gold.dim_meter WHERE meter_no = 'AL1602143')
+      ORDER BY excess_kw DESC
+      LIMIT 200
+
+  - q: ["How many meters in Triveni had a maximum demand of 65 kW in a day in June?", "consumers with max demand above 10 kW", "meters whose MD crossed N kW last month", "highest maximum demand meters"]
+    note: "Max demand in kW = load_diversion (every scored consumer per month; md_kw = the month's highest 30-minute demand, i.e. its highest day). 'of N kW' = at least N. Report the register-ceiling (65.535 kW) and implausible (1-phase > 9.2 kW) flags with the count."
+    sql: |
+      SELECT data_date AS data_month, COUNT(DISTINCT meter_no) AS meters_md_at_least_65_kw,
+             COUNT(DISTINCT meter_no) FILTER (WHERE md_register_saturated) AS at_register_ceiling_65_535_kw,
+             COUNT(DISTINCT meter_no) FILTER (WHERE md_kw_implausible) AS flagged_implausible,
+             MAX(md_kw) AS highest_md_kw
+      FROM hes_gold.load_diversion
+      WHERE data_date = DATE '2026-06-01' AND LOWER(cluster) = 'triveni' AND md_kw >= 65
+      GROUP BY data_date
+
+  # ---- Tamper boards + recent gmr-etl changes (26 Nov 2026): hes_gold.tamper_alerts / tamper_events / tamper_sequence /
+  # tamper_event_detail (gmr-etl kpi_73, meters' event logs, Kashi only, Oct 2026 complete), October outages, UF bands,
+  # theft risk types. Every query run live 26 Nov 2026; figures in the notes are from that run.
+  - q: ["How many tamper alerts were there by tamper type?", "number of tamper alerts", "tamper alerts type wise", "which tamper type is most common"]
+    note: "Latest tamper month (October 2026, the boards' default). Alerts = counted episodes; meters = with a counted alert (grade <> 'Set aside'); set-aside episodes shown apart. Oct: Earth load 1,866,699 alerts on 72,598 meters; Neutral missing 398,066 on 74,808 (254,652 set aside). Kashi only."
+    sql: |
+      SELECT MAX(data_date) AS data_month, tamper_type,
+             SUM(alerts) AS alerts,
+             COUNT(DISTINCT meter_no) FILTER (WHERE grade <> 'Set aside') AS meters,
+             COUNT(DISTINCT meter_no) FILTER (WHERE grade = 'High') AS high_grade_meters,
+             SUM(set_aside_alerts) AS set_aside_alerts
+      FROM hes_gold.tamper_alerts
+      WHERE data_date = (SELECT MAX(data_date) FROM hes_gold.tamper_alerts)
+      GROUP BY tamper_type
+      ORDER BY alerts DESC
+
+  - q: ["How many magnet tamper alerts month-wise?", "external magnet alerts trend", "magnet tampering by month", "cover open alerts month wise"]
+    note: "One tamper card = tamper_class filter. Only October is complete -- earlier months hold only meters whose logs were read late, so do not call the rise a trend. Magnet: Oct 1,187 alerts on 330 meters."
+    sql: |
+      SELECT data_date AS data_month, SUM(alerts) AS alerts,
+             COUNT(DISTINCT meter_no) FILTER (WHERE grade <> 'Set aside') AS meters,
+             SUM(set_aside_alerts) AS set_aside_alerts
+      FROM hes_gold.tamper_alerts
+      WHERE tamper_class = 'magnet'
+      GROUP BY data_date
+      ORDER BY data_date
+
+  - q: ["How many meters have tamper events and how many are suspects?", "tamper events summary", "tamper suspects", "critical tamper meters"]
+    note: "Tamper Events tiles: meters with a counted tamper, suspects = Critical + High, Critical (cover / magnet / ESD), Field check = Medium. Oct: 172,015 meters, 104,144 suspects (= the Tamper_Events anomaly count), 269 critical, 38,175 field check."
+    sql: |
+      SELECT MAX(data_date) AS data_month,
+             COUNT(DISTINCT meter_no) AS meters_with_tamper,
+             COUNT(DISTINCT meter_no) FILTER (WHERE is_tamper_suspect) AS suspects,
+             COUNT(DISTINCT meter_no) FILTER (WHERE severity = 'Critical') AS critical,
+             COUNT(DISTINCT meter_no) FILTER (WHERE severity = 'High') AS high,
+             COUNT(DISTINCT meter_no) FILTER (WHERE severity = 'Medium') AS field_check,
+             SUM(tamper_events) AS tamper_alerts, ROUND(SUM(tamper_hours), 2) AS tamper_hours
+      FROM hes_gold.tamper_events
+      WHERE data_date = (SELECT MAX(data_date) FROM hes_gold.tamper_events)
+
+  - q: ["Tamper suspects zone-wise", "tamper events by zone in Kashi", "which zone has the most tamper suspects"]
+    note: "Kashi only (zones AZAMGARH, VARANASI I, VARANASI II); a few meters have no zone. Oct: AZAMGARH 39,660 suspects of 65,916 meters with tamper."
+    sql: |
+      SELECT MAX(data_date) AS data_month, CASE WHEN GROUPING(zone) = 1 THEN 'Total' ELSE zone END AS zone_name,
+             COUNT(DISTINCT meter_no) FILTER (WHERE is_tamper_suspect) AS suspects,
+             COUNT(DISTINCT meter_no) AS meters_with_tamper
+      FROM hes_gold.tamper_events
+      WHERE data_date = (SELECT MAX(data_date) FROM hes_gold.tamper_events)
+      GROUP BY ROLLUP (zone)
+      ORDER BY GROUPING(zone) DESC, 3 DESC
+
+  - q: ["Tamper sequence patterns", "meters with tamper at power off", "tamper sequence detection", "how many meters show repeated on/off tampering"]
+    note: "Each meter sits under its most telling pattern (power off > comm removed > multiple > repeated). Oct: Tamper at power off 78,687 meters, Repeated on/off 18,894, Multiple tampers 6,146, Comm removed then tamper 299."
+    sql: |
+      SELECT MAX(data_date) AS data_month, lead_pattern, COUNT(DISTINCT meter_no) AS meters, SUM(sequence_count) AS sequences
+      FROM hes_gold.tamper_sequence
+      WHERE data_date = (SELECT MAX(data_date) FROM hes_gold.tamper_sequence)
+      GROUP BY lead_pattern
+      ORDER BY meters DESC
+
+  - q: ["Show the tamper episodes of meter AL0500528", "tamper timeline of meter X", "when did meter X log a tamper"]
+    note: "One meter's episodes from tamper_event_detail (always meter_no; times UTC -> IST). status 'During DT outage' / 'At installation' = set aside, not counted."
+    sql: |
+      SELECT data_date, tamper_type, status,
+             occurrence_ts AT TIME ZONE 'Asia/Kolkata' AS started_ist,
+             restoration_ts AT TIME ZONE 'Asia/Kolkata' AS restored_ist,
+             ROUND(duration_min, 1) AS minutes, raw_events, still_active, sequence_patterns
+      FROM hes_gold.tamper_event_detail
+      WHERE meter_no = 'AL0500528'
+        AND month_date = (SELECT MAX(data_date) FROM hes_gold.tamper_alerts)
+      ORDER BY occurrence_ts
+      LIMIT 200
+
+  - q: ["Feeders with maximum outages in October", "top feeders by outages in Kashi in October", "October outages feeder wise"]
+    note: "October 2026 outages exist for Kashi only (rebuilt from the meters' power-fail / restore events); duration in hours as the dashboard shows. Oct top: SC10400938 213 outages, 76.82 h."
+    sql: |
+      SELECT data_date AS data_month, COALESCE(feeder_code, meter_no) AS feeder, zone, circle,
+             outage_count, ROUND(total_duration_min / 60.0, 2) AS outage_hours,
+             ROUND(max_duration_min / 60.0, 2) AS longest_outage_hours, days_with_outage
+      FROM hes_gold.outage_ranking
+      WHERE data_date = DATE '2026-10-01' AND LOWER(cluster) = 'kashi'
+        AND category = 'feeder' AND NOT below_min_outages
+      ORDER BY outage_count DESC
+      LIMIT 10
+
+  - q: ["Load diversion suspects by utilisation factor band", "UF band wise consumers", "how many consumers have UF below 0.1"]
+    note: "uf_band: below 0.1 / 0.1-0.2 / 0.2-0.3 are the suspects, 0.3 or more are not. July: below 0.1 341,420; 0.1-0.2 543,189; 0.2-0.3 775,962; 0.3 or more 1,529,073."
+    sql: |
+      SELECT MAX(data_date) AS data_month, uf_band, COUNT(DISTINCT meter_no) AS consumers,
+             COUNT(DISTINCT meter_no) FILTER (WHERE is_diversion_suspect) AS diversion_suspects
+      FROM hes_gold.load_diversion
+      WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+      GROUP BY uf_band
+      ORDER BY MIN(uf_value)
+
+  - q: ["Theft risk by type", "how many meters are theft only vs diversion only", "meters with both theft and diversion flags"]
+    note: "risk_type split of Areas with Highest Theft Risk. July: Diversion only 1,652,038, Theft + Diversion 8,533, Theft only 1,504."
+    sql: |
+      SELECT MAX(data_date) AS data_month, risk_type, COUNT(DISTINCT meter_no) AS meters
+      FROM hes_gold.theft_risk_by_area
+      WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+      GROUP BY risk_type
+      ORDER BY meters DESC

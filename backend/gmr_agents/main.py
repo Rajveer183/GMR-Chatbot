@@ -52,7 +52,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -402,6 +402,28 @@ def text_to_speech(req: TextToSpeechRequest) -> Response:
     if not audio:
         raise HTTPException(status_code=502, detail="Text-to-speech service failed -- see backend log for details.")
     return Response(content=audio, media_type="audio/wav")
+
+
+@app.post("/api/speech-to-text")
+def speech_to_text(file: UploadFile = File(...)) -> dict:
+    """The mic's recorded question as text, in whatever language was spoken (Groq Whisper via
+    shared/stt.py). Used with Auto-detect, where the browser recognizer can't tell the language."""
+    from shared import stt
+
+    if not stt.available():
+        raise HTTPException(
+            status_code=503,
+            detail="Speech-to-text is not configured: set GROQ_API_KEY in backend/.env and restart the backend.",
+        )
+    audio = file.file.read(stt.MAX_BYTES + 1)
+    if not audio:
+        raise HTTPException(status_code=400, detail="No audio was recorded.")
+    if len(audio) > stt.MAX_BYTES:
+        raise HTTPException(status_code=413, detail="The recording is too long.")
+    result = stt.transcribe(audio, file.filename or "speech.webm", file.content_type or "audio/webm")
+    if result is None:
+        raise HTTPException(status_code=502, detail="Speech-to-text service failed -- see backend log for details.")
+    return result
 
 
 def _answer_by_trace(store: SessionStore, session_id: str | None, trace_id: str | None = None) -> dict | None:

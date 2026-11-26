@@ -1,6 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Mic, Send, Square } from "lucide-react";
 import SpeechRecognition, { useSpeechRecognition } from "react-speech-recognition";
+import { apiClient } from "../api/client";
+import { toSpeechWav } from "../utils/wav";
 
 // The question box lives in its own component so a keystroke (or a live speech
 // transcript update) re-renders only this input bar. When the text state sat in
@@ -22,6 +24,10 @@ interface ChatInputProps {
   micOffLabel: string;
   /** BCP-47 locale for speech recognition. */
   speechLocale: string;
+  /** Answer language is Auto-detect: record the audio and let the server (Whisper) hear the
+   * language, since the browser recognizer only transcribes the one locale it is given. */
+  autoDetectSpeech?: boolean;
+  transcribingLabel?: string;
   /** Stop button (shown in place of Send while an answer is running). */
   onStop?: () => void;
   stopLabel?: string;
@@ -35,11 +41,17 @@ interface ChatInputProps {
 }
 
 export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
-  ({ loading, onSubmit, onStop, stopLabel = "Stop", speechUnsupportedLabel = "Speech recognition is not supported in this browser.", speechFailedLabel = "Unable to start speech recognition.", placeholder, micOnLabel, micOffLabel, speechLocale, inline = false, above }, ref) => {
+  ({ loading, onSubmit, onStop, stopLabel = "Stop", speechUnsupportedLabel = "Speech recognition is not supported in this browser.", speechFailedLabel = "Unable to start speech recognition.", placeholder, micOnLabel, micOffLabel, speechLocale, autoDetectSpeech = false, transcribingLabel = "Transcribing...", inline = false, above }, ref) => {
     const [question, setQuestion] = useState("");
     const [speechError, setSpeechError] = useState<string | null>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
-    const { transcript, listening: speechActive, resetTranscript, browserSupportsSpeechRecognition } = useSpeechRecognition();
+    const { transcript, listening, resetTranscript, browserSupportsSpeechRecognition } = useSpeechRecognition();
+    // Auto-detect voice input: a MediaRecorder clip, transcribed by the server when the mic stops.
+    const [recording, setRecording] = useState(false);
+    const [transcribing, setTranscribing] = useState(false);
+    const recorderRef = useRef<MediaRecorder | null>(null);
+    const recordTimerRef = useRef<number | null>(null);
+    const speechActive = listening || recording;
 
     // Start at one line and grow with the text (up to the CSS max-height).
     useEffect(() => {
@@ -67,18 +79,87 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     // state; mirror it into the question box as it updates so typing/voice
     // input share the same field.
     useEffect(() => {
-      if (speechActive) setQuestion(transcript);
-    }, [transcript, speechActive]);
+      if (listening) setQuestion(transcript);
+    }, [transcript, listening]);
 
     useEffect(() => {
       return () => {
         SpeechRecognition.stopListening();
+        if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
+        const recorder = recorderRef.current;
+        if (recorder) {
+          recorder.onstop = null;
+          if (recorder.state !== "inactive") recorder.stop();
+          recorder.stream.getTracks().forEach((track) => track.stop());
+        }
       };
     }, []);
+
+    // Auto-detect: the Web Speech API has no language detection (it hears every voice as
+    // the one locale it is given -- Telugu came out as English-sounding words), so the clip
+    // is recorded and sent to /api/speech-to-text, where Whisper picks the language.
+    const toggleRecording = async () => {
+      if (transcribing) return;
+      const active = recorderRef.current;
+      if (active && active.state !== "inactive") {
+        active.stop();
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        setSpeechError(speechUnsupportedLabel);
+        return;
+      }
+      setSpeechError(null);
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        setSpeechError(speechFailedLabel);
+        return;
+      }
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
+        stream.getTracks().forEach((track) => track.stop());
+        recorderRef.current = null;
+        setRecording(false);
+        const clip = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        if (!clip.size) return;
+        setTranscribing(true);
+        toSpeechWav(clip)
+          .then((wav) => apiClient.speechToText(wav))
+          .then(({ text }) => {
+            setQuestion(text);
+            inputRef.current?.focus({ preventScroll: true });
+          })
+          .catch(() => setSpeechError(speechFailedLabel))
+          .finally(() => setTranscribing(false));
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setQuestion("");
+      setRecording(true);
+      // A forgotten mic stops itself after a minute (one question, not a meeting).
+      recordTimerRef.current = window.setTimeout(() => {
+        if (recorder.state !== "inactive") recorder.stop();
+      }, 60_000);
+    };
 
     // Voice input runs on react-speech-recognition, a wrapper around the
     // browser's built-in Web Speech API (SpeechRecognition).
     const toggleSpeech = () => {
+      if (listening) {
+        SpeechRecognition.stopListening();
+        return;
+      }
+      if (autoDetectSpeech || recording) {
+        void toggleRecording();
+        return;
+      }
       if (!browserSupportsSpeechRecognition) {
         setSpeechError(speechUnsupportedLabel);
         return;
@@ -116,10 +197,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               }}
             />
             <button
-              className={`chat-icon-btn mic-btn ${speechActive ? "active" : ""}`}
+              className={`chat-icon-btn mic-btn ${transcribing ? "transcribing" : speechActive ? "active" : ""}`}
               type="button"
               onClick={toggleSpeech}
-              title={speechActive ? micOffLabel : micOnLabel}
+              disabled={transcribing}
+              title={transcribing ? transcribingLabel : speechActive ? micOffLabel : micOnLabel}
+              aria-label={transcribing ? transcribingLabel : speechActive ? micOffLabel : micOnLabel}
             >
               <Mic size={18} />
             </button>
@@ -128,7 +211,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 <Square size={12} fill="currentColor" />
               </button>
             ) : (
-              <button className="chat-send-btn" type="button" onClick={() => onSubmit(question)} disabled={loading || speechActive}>
+              <button className="chat-send-btn" type="button" onClick={() => onSubmit(question)} disabled={loading || speechActive || transcribing}>
                 <Send size={14} />
               </button>
             )}

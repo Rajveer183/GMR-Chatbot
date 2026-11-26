@@ -81,6 +81,13 @@ GROQ_TTS_CHUNK_CHARS = _int("GROQ_TTS_CHUNK_CHARS")
 GROQ_TTS_TIMEOUT = _float("GROQ_TTS_TIMEOUT")
 GROQ_TTS_CACHE_SIZE = _int("GROQ_TTS_CACHE_SIZE")
 
+# Speech-to-text for the mic with Auto-detect (Whisper detects the spoken language)
+GROQ_STT_MODEL = _env("GROQ_STT_MODEL")
+GROQ_STT_TIMEOUT = _float("GROQ_STT_TIMEOUT")
+# provider:model that HEARS the clip and names its language (Whisper's own label confuses
+# Hindi with Gujarati / Marathi / Punjabi / Bengali); empty = Whisper's label only.
+STT_LANGUAGE_MODEL = _env("STT_LANGUAGE_MODEL")
+
 # --- NVIDIA NIM (free tier) --------------------------------------------------
 NVIDIA_API_KEY = _env("NVIDIA_API_KEY")
 NVIDIA_BASE_URL = _env("NVIDIA_BASE_URL")

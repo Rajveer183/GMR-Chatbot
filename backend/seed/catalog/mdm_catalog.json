@@ -1,5 +1,5 @@
 {
-  "built_at": 1795671100.003537,
+  "built_at": 1795678833.6398807,
   "allowlist": [
     "hes_gold.communication_failures",
     "hes_gold.consumption_spike_drop",
@@ -50,6 +50,10 @@
     "hes_gold.reliability_indices",
     "hes_gold.repeat_anomaly_tracking",
     "hes_gold.reverse_flow",
+    "hes_gold.tamper_alerts",
+    "hes_gold.tamper_event_detail",
+    "hes_gold.tamper_events",
+    "hes_gold.tamper_sequence",
     "hes_gold.theft_reduction_trend",
     "hes_gold.theft_risk_by_area",
     "hes_gold.total_anomalies_detected",
@@ -6334,7 +6338,7 @@
       "table_name": "hidden_outage_summary",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 14772689,
+      "row_count": 16024336,
       "engine": "athena",
       "columns": [
         {
@@ -6512,7 +6516,7 @@
       "table_name": "hidden_outage_events",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 593764560,
+      "row_count": 893179665,
       "engine": "athena",
       "columns": [
         {
@@ -8170,7 +8174,7 @@
       "table_name": "outage_ranking",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 6619386,
+      "row_count": 6625770,
       "engine": "athena",
       "columns": [
         {
@@ -8331,6 +8335,14 @@
           "role": "dimension",
           "sql_type": "varchar",
           "header_label": "Mapping Confidence",
+          "sample_values": null
+        },
+        {
+          "table_name": "outage_ranking",
+          "column_name": "sub_station",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Station",
           "sample_values": null
         }
       ],
@@ -10156,7 +10168,7 @@
       "table_name": "load_diversion",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 9513492,
+      "row_count": 9513501,
       "engine": "athena",
       "columns": [
         {
@@ -10601,7 +10613,7 @@
       "table_name": "theft_risk_by_area",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 4867278,
+      "row_count": 4868015,
       "engine": "athena",
       "columns": [
         {
@@ -10862,7 +10874,7 @@
       "table_name": "total_anomalies_detected",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 30863,
+      "row_count": 31403,
       "engine": "athena",
       "columns": [
         {
@@ -10952,7 +10964,7 @@
       "table_name": "repeat_anomaly_tracking",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 1442786,
+      "row_count": 1442908,
       "engine": "athena",
       "columns": [
         {
@@ -11041,6 +11053,958 @@
           "role": "dimension",
           "sql_type": "varchar",
           "header_label": "Flagged Kpis",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "tamper_alerts",
+      "database": "hes_gold",
+      "domain": "mdm",
+      "row_count": 1147490,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "cluster",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cluster",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "category",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Category",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "feeder_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Feeder Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "dtr_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Dtr Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "meter_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "tamper_class",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Tamper Class",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "tamper_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Tamper Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "grade",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Grade",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "alerts",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Alerts",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "raw_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Raw Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "alert_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Alert Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "alert_minutes",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Alert Minutes",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "still_active",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Still Active",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "in_sequence",
+          "role": "dimension",
+          "sql_type": "boolean",
+          "header_label": "In Sequence",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "set_aside_alerts",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Set Aside Alerts",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "dt_outage_alerts",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Dt Outage Alerts",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "installation_alerts",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Installation Alerts",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "first_alert_at",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "First Alert At",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_alerts",
+          "column_name": "last_alert_at",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "Last Alert At",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "tamper_events",
+      "database": "hes_gold",
+      "domain": "mdm",
+      "row_count": 941218,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "tamper_events",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "cluster",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cluster",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "category",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Category",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "feeder_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Feeder Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "dtr_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Dtr Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "meter_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "severity",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Severity",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "is_tamper_suspect",
+          "role": "dimension",
+          "sql_type": "boolean",
+          "header_label": "Is Tamper Suspect",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "tamper_types_list",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Tamper Types List",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "sequence_patterns",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Sequence Patterns",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "has_sequence",
+          "role": "dimension",
+          "sql_type": "boolean",
+          "header_label": "Has Sequence",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "tamper_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Tamper Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "tamper_types",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Tamper Types",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "tamper_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Tamper Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "tamper_hours",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Tamper Hours",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "unrestored_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Unrestored Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "set_aside_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Set Aside Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "first_tamper_at",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "First Tamper At",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "last_tamper_at",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "Last Tamper At",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "magnet_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Magnet Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "cover_open_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Cover Open Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "ct_bypass_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Ct Bypass Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "ct_open_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Ct Open Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "current_reverse_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Current Reverse Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "current_mismatch_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Current Mismatch Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "earth_load_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Earth Load Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "neutral_disturbance_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Neutral Disturbance Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "neutral_missing_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Neutral Missing Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "comm_removed_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Comm Removed Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "esd_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Esd Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "wrong_phase_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Wrong Phase Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "phase_sequence_events",
+          "role": "identifier",
+          "sql_type": "bigint",
+          "header_label": "Phase Sequence Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "seq_repeated",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Seq Repeated",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "seq_at_power_off",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Seq At Power Off",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "seq_multi_tamper",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Seq Multi Tamper",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "seq_comm_then_tamper",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Seq Comm Then Tamper",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_events",
+          "column_name": "phase_missing_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Phase Missing Events",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "tamper_sequence",
+      "database": "hes_gold",
+      "domain": "mdm",
+      "row_count": 272970,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "cluster",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cluster",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "category",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Category",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "feeder_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Feeder Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "dtr_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Dtr Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "meter_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "lead_pattern",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Lead Pattern",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "sequence_patterns",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Sequence Patterns",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "sequence_count",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Sequence Count",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "seq_repeated",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Seq Repeated",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "seq_at_power_off",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Seq At Power Off",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "seq_multi_tamper",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Seq Multi Tamper",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "seq_comm_then_tamper",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Seq Comm Then Tamper",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "tamper_types_list",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Tamper Types List",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "tamper_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Tamper Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "tamper_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Tamper Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "tamper_hours",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Tamper Hours",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "severity",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Severity",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "is_tamper_suspect",
+          "role": "dimension",
+          "sql_type": "boolean",
+          "header_label": "Is Tamper Suspect",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "first_tamper_at",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "First Tamper At",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_sequence",
+          "column_name": "last_tamper_at",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "Last Tamper At",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "tamper_event_detail",
+      "database": "hes_gold",
+      "domain": "mdm",
+      "row_count": 8578787,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "month_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Month Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "category",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Category",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "tamper_class",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Tamper Class",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "tamper_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Tamper Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "status",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Status",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "occurrence_ts",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "Occurrence Ts",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "restoration_ts",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "Restoration Ts",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "duration_min",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Duration Min",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "raw_events",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Raw Events",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "still_active",
+          "role": "dimension",
+          "sql_type": "boolean",
+          "header_label": "Still Active",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "dt_failing",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Dt Failing",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "dt_meters",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Dt Meters",
+          "sample_values": null
+        },
+        {
+          "table_name": "tamper_event_detail",
+          "column_name": "sequence_patterns",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Sequence Patterns",
           "sample_values": null
         }
       ],

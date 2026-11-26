@@ -844,4 +844,21 @@ export const apiClient = {
       window.clearTimeout(timer);
     }
   },
+
+  // Mic with Auto-detect: the recorded question goes to Groq Whisper, which hears the
+  // language itself (the browser recognizer must be told one, so it can't auto-detect).
+  speechToText: async (audio: Blob): Promise<{ text: string; language: string }> => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS * 2);
+    const ext = audio.type.includes("wav") ? "wav" : audio.type.includes("ogg") ? "ogg" : audio.type.includes("mp4") ? "m4a" : "webm";
+    const form = new FormData();
+    form.append("file", audio, `speech.${ext}`);
+    try {
+      const response = await fetch(`${API_BASE}/api/speech-to-text`, { method: "POST", body: form, signal: controller.signal });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      return await response.json();
+    } finally {
+      window.clearTimeout(timer);
+    }
+  },
 };

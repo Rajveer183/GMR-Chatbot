@@ -342,7 +342,7 @@ _CARD_WORDS = re.compile(
     r"|\bbreach|\bloss(?:es)?\b|\bsilent|\bcommunicat|\blast (?:reading|seen)|\bdata quality|\bcompleteness\b(?![^?]*\bon \d)"
     r"|\bpf (?:band|issue)|\blow (?:pf|power factor)|\bdeteriorat|\bsaidi|\bsaifi|\breliab|\bmapping|\breassign|\bverdict"
     r"|\bsanctioned|\bloading\b|\bload rise|\bdt load\b|\bflagged\b|\brunner[- ]?up|\bcandidate|\brecommend\w*|\bbest feeder"
-    r"|\bdeclared feeder|\bai[- ]based|\bindex[- ]based", re.I)
+    r"|\bdeclared feeder|\bai[- ]based|\bindex[- ]based|\btamper(?!ed)\w*|\bmagnet\w*|\bcover open", re.I)
 # PF without a day / half-hour = the Power Factor cards (lpf2_low_power_factor_meters / _daily have the meter's row).
 _PF_CARD = re.compile(r"^(?=.*(?:\bpower factor\b|\bpf\b))(?!.*(?:half[- ]?hour|30[- ]?min|\bon \d|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4}))", re.I | re.S)
 # Master levels other than a plain feeder / substation (a plain 'which feeder is meter X on' stays with the mapping
@@ -371,6 +371,21 @@ _MASTER_COUNT = re.compile(
     r"(?=.*(?:\bhes\b|\bmdm\b|\bmeter master\b|\bdim_meter\b|\bfeeder meters\b|\bdt meters\b|\bdtr meters\b"
     r"|\b(?:on|under|behind|connected to)\s+(?:the\s+)?(?:feeder|dtr?|transformer)\b|\bfeeder\s+\w*\d\w*|\bdtr?\s+[A-Z]{2,}/))", re.I | re.S)
 
+# DT -> consumer mapping from the meter master ('how many DTs have how many consumers', 'consumers on DT X', 'DT-wise
+# consumer count'). 26 Nov: 'tell me its related consumers' (DT CHI/CHE/DT087) crashed once, then counted the DT meter
+# as '1 consumer'. Its own veto: 'mapping' is a card word (the feeder audit) but 'DT to consumer mapping' is not; any
+# load / energy / quality wording belongs to that card (violators on a DT = mdm_load_violation).
+_DT_CONSUMERS = re.compile(
+    r"\bconsumers?\b[^?]*\b(?:on|under|behind|of|per|each|every|connected to|mapped to|linked to|tagged to|fed by|served by|"
+    r"supplied by|attached to)\s+(?:the |this |that |its |a |each |every |one |dt meter )?(?:dts?|dtrs?|transformers?)\b"
+    r"|\b(?:dts?|dtrs?|transformers?)\b[^?]*\b(?:have|has|feeds?|serves?|with|by|most|fewest|highest|number of|count of)\b[^?]*\bconsumers?\b"
+    r"|\b(?:dts?|dtrs?|transformers?)[- ](?:wise|to)[- ]consumers?\b|\bconsumers?[- ](?:to|wise)[- ](?:dts?|dtrs?|transformers?)\b"
+    r"|\bconsumers? (?:count )?per (?:dts?|dtrs?|transformers?)\b", re.I)
+_DT_CONSUMERS_VETO = re.compile(
+    r"\bload\w*|\bkva\b|\brating\b|\bpeak|\benergy\b|\bkwh\b|\bloss(?:es)?\b|\bviolat|\bsanction|\bdemand\b|\bmd\b|\boverload"
+    r"|\bunderload|\bpower factor|\bpf\b|\bvoltage|\boutages?\b|\btheft|\bdivers|\bbreach|\baudit\b|\breassign|\bimbalance"
+    r"|\bunbalance|\breverse|\bcommunicat|\btamper|\bfeeder mapping|\bspikes?\b|\banomal", re.I)
+
 # The WFM card names themselves ('MI progress', 'MI productivity'): 'MI' alone also means meter index in the
 # mapping audit ('MI vs CI'), which _MAPPING_RE catches first.
 _MI_CARD_RE = re.compile(r"\bmi[- ]?(?:progress|productivity|pace)\b|\bmeter installation", re.I)
@@ -380,6 +395,8 @@ _WFM = re.compile(r"\b(?:tickets?|complaints?|install\w*|sat\b|invoic\w*|stock|t
 
 def meter_topic(text: str) -> str | None:
     """'mdm_meter_readings' / 'mdm_meter_master' / None. Checked BEFORE technical_topic() and _MAPPING_RE."""
+    if _DT_CONSUMERS.search(text) and not _DT_CONSUMERS_VETO.search(text) and not _WFM.search(text):
+        return "mdm_meter_master"
     if _WFM.search(text) or _CARD_WORDS.search(text) or _PF_CARD.search(text):
         return None
     one = re.search(_ONE_METER, text, re.I)
@@ -428,6 +445,13 @@ _MAPPING_RE = re.compile(
 # 'current without voltage' / 'voltage imbalance' / 'consumers on feeder X ... energy' would otherwise be taken
 # by power quality or the mapping audit.
 _TECHNICAL_RES = (
+    # Tamper boards (HES meter event logs, 26 Nov 2026): first, so 'CT bypass' is not load diversion's 'bypass' and
+    # 'current reverse' not reverse flow. Bare 'tampered' is left out: WFM defects use 'Meter Tampered' as a
+    # replacement reason (and _WFM_WORDS_RE vetoes replacement / complaint wording anyway).
+    ("mdm_tamper", re.compile(
+        r"\btamper(?!ed)\w*|\b(?:external )?magnet(?:ic)?\b|\bcover (?:open\w*|removed)|\bneutral (?:missing|disturbance)"
+        r"|\bct (?:bypass|open)\b|\bearth load\b|\bcomm(?:unication)? module (?:removed|removal)|\besd\b"
+        r"|\bcurrent (?:reverse|mismatch)\b|\bphase sequence revers\w*|\bwrong phase association", re.I)),
     # MD breach / load diversion (consumers): before load violation ('above 120% of sanctioned load'); DT / feeder /
     # 'violat' wording stays with mdm_dt_load / mdm_load_violation.
     ("mdm_overload_diversion", re.compile(
@@ -436,6 +460,11 @@ _TECHNICAL_RES = (
         r"|\b(?:90|106)\s*-\s*(?:105|120)\s*%|\bunder 90\s*%"
         r"|\b(?:above|over|more than|exceed\w*|>)\s*(?:90|100|105|106|120)\s*%[^?]*\b(?:sanctioned|maximum demand|md)\b"
         r"|\b(?:maximum demand|md)\b[^?]*\b(?:90|100|105|106|120)\s*%"
+        # Maximum demand in kW, no sanctioned load (25 Nov: 'meters in Triveni with a maximum demand of 65 kW in a
+        # day in June' was refused as 'per-meter MD not available'; load_diversion has every consumer's monthly MD).
+        r"|^(?!.*\bsanction).*(?:\b(?:max(?:imum)?|peak) demand\b|\bmd\b)[^?]*\d\s*kw\b"
+        r"|^(?!.*\bsanction).*\d\s*kw\b[^?]*(?:\b(?:max(?:imum)?|peak) demand\b|\bmd\b)"
+        r"|\b(?:highest|top|maximum) (?:maximum demand|md)\b"
         r"|\boverload\w*\b[^?]*\bconsumers?\b|\bconsumers?\b[^?]*\boverload\w*"
         r"|\bload diversion|\bdiversion (?:suspects?|flags?|risk)|\bdivert\w*|\butili[sz]ation factor|\buf\b|\bbypass\w*)",
         re.I | re.S)),
@@ -524,6 +553,16 @@ def technical_topic(text: str) -> str | None:
 # Card wording -> its table(s). The planner's schema is only the tables triage names, and triage named
 # mapping_audit_summary for '% DT loading in Kashi' (6 Nov) -- so code picks them.
 _TECHNICAL_TABLE_WORDS = {
+    # One tamper card per question, most specific first: sequences, one meter's episodes, meter-level severity, else
+    # the alert counts per type.
+    "mdm_tamper": (
+        (r"sequence|pattern|power off|repeated|on/off|then tamper", ("tamper_sequence",)),
+        (r"\bmeter\s+[A-Z]{1,3}\d{5,}|time ?line|episodes? of|when did|day[- ]?wise|daily|each day|per day",
+         ("tamper_event_detail",)),
+        (r"suspects?|severity|critical|field check|meters with (?:a )?tamper|tamper events?\b|tamper hours",
+         ("tamper_events",)),
+        (r".", ("tamper_alerts",)),
+    ),
     "mdm_power_quality": (
         (r"low[- ]voltage|\bpockets?\b", ("low_voltage_pockets_meters", "low_voltage_pockets")),
         (r"\bvdi\b|deviation", ("voltage_deviation_index",)),
@@ -548,6 +587,7 @@ _TECHNICAL_TABLE_WORDS = {
     "mdm_load_violation": ((r".", ("load_violation", "load_assessed_consumers")),),
     # 10 Nov cards: one card per question -- the FIRST matching rule's tables only (see technical_tables).
     "mdm_overload_diversion": (
+        (r"\d\s*kw\b|\b(?:highest|top|maximum) (?:maximum demand|md)\b", ("load_diversion",)),
         (r"diversion|divert|utili[sz]ation|\buf\b|bypass", ("load_diversion",)),
         (r".", ("overload_md_breach", "load_assessed_consumers")),
     ),
@@ -622,6 +662,15 @@ def technical_tables(text: str, topic: str) -> list[str]:
         picked = [t for t in picked if (v and t.startswith("voltage")) or (c and t.startswith("current"))] or picked
     if not picked:
         picked = list(business_rules.topics().get(topic, {}).get("tables") or [])
+    if topic in ("mdm_load_violation", "mdm_overload_diversion") and re.search(_SERIAL, text):
+        # A DT meter serial named for a consumer card ('consumers of DT meter X that violated sanctioned load'): its
+        # dtr_code comes from dim_meter -- meter_no = '<DT serial>' on load_violation is 0 rows, a false 'no violation'.
+        picked.append("dim_meter")
+        if re.search(r"\bdt load|\bpeak load|\brating\b|\bkva\b", text, re.I):
+            picked.append("dt_load_kva")
+    elif topic == "mdm_dt_load" and re.search(r"\bconsumers?\b[^?]*\b(?:violat|sanction)", text, re.I):
+        # 'DT load of meter X ... and its consumers that violated sanctioned load' (25 Nov): both cards, joined on dtr_code.
+        picked += ["load_violation"]
     return list(dict.fromkeys([*picked, "dt_load_profile"]))[:5]
 
 

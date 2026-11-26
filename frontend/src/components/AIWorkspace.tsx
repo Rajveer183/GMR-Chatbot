@@ -1034,6 +1034,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
       micOnLabel={t("micOn")}
       micOffLabel={t("micOff")}
       speechLocale={speechLocale(responseLanguage)}
+      autoDetectSpeech={responseLanguage === "auto"}
+      transcribingLabel={t("speechTranscribing")}
       above={inline ? undefined : continueBannerEl}
     />
   );
