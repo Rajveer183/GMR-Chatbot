@@ -1,18 +1,23 @@
+# Direct dependencies, pinned to the versions tested locally (Python 3.11).
+# requirements.lock pins every transitive package too; the Dockerfile installs with both,
+# so a new laptop / server gets exactly the tested set.
+
 # --- API -----------------------------------------------------------------------
-fastapi
-uvicorn[standard]
-requests
-python-dotenv
+fastapi==0.141.1
+uvicorn[standard]==0.53.0
+requests==2.34.2
+python-dotenv==1.2.3
 pyyaml==6.0.3
-redis            # backend/shared/redis_client.py: session cache, response cache, per-session rate limiting
+redis==8.1.0     # backend/shared/redis_client.py: session cache, response cache, per-session rate limiting
 
 # --- Data ----------------------------------------------------------------------
-pandas
+pandas==3.0.6
 # Pinned below 2.x: the 2.x numpy.random compiled extension was blocked by this
 # machine's Windows Device Guard / Application Control policy. 1.26.4 is pandas'
 # own declared minimum for Python < 3.14.
 numpy==1.26.4
-sqlglot
+sqlglot==30.18.0      # SQL guard / validator parsing -- a newer version can parse differently
+openpyxl==3.1.5       # Excel downloads (/api/table-export, report export)
 
 # --- Agent orchestration (gmr_agents/graph/) ------------------------------------
 # langchain-core 1.x depends on the compiled uuid_utils extension, which Device
@@ -26,8 +31,13 @@ langsmith==0.4.52
 # boto3 / botocore pinned as a matched pair.
 boto3==1.43.36
 botocore==1.43.36
-psycopg2-binary
+psycopg2-binary==2.9.13
 
 # --- Retrieval (gmr_agents/schema/retrieval.py) ---------------------------------
 fastembed==0.8.1      # local embedding model
 rapidfuzz==3.14.6     # typo fix + near-exact question match
+
+# --- Token counting (shared/tokens.py) ------------------------------------------
+# Without it token counts fall back to chars/3.6: prompt trimming and KPI chunking then
+# differ from the tested setup.
+tiktoken==0.14.0

@@ -9,8 +9,13 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.txt -c requirements.lock
+
+# tiktoken's vocabulary, fetched once at BUILD time so token counting never needs the
+# internet (without it shared/tokens.py falls back to a rougher count).
+ENV TIKTOKEN_CACHE_DIR=/app/tiktoken_cache
+RUN python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
 
 # The retrieval embedding model, downloaded once at BUILD time into /app/models so the
 # running server never needs internet access (HF_HUB_OFFLINE=1 below). Must match
