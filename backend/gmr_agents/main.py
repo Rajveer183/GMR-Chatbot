@@ -307,6 +307,10 @@ async def _keep_digest() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # A new server: put the shipped catalog + knowledge (indexes, vectors, skeleton, schema
+    # dictionary) in place first, so nothing below has to be built before the first question.
+    from gmr_agents.ops import seed
+    seed.install()
     # Start from the cached catalogs whatever their age (a live rebuild takes
     # minutes); a stale one is refreshed in the background straight after.
     stale: list[str] = []

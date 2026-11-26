@@ -86,7 +86,6 @@ def build() -> dict:
                 "business_rules": rules[:10],
                 "example_questions": [ex["q"][0] if isinstance(ex.get("q"), list) else ex.get("q")
                                       for ex in examples if name in str(ex.get("sql", ""))][:6],
-                "sample_rows": card.get("sample", [])[:3],
             }
     data = {"built_at": datetime.now(timezone.utc).isoformat(), "global_rules": global_rules, "tables": tables}
     from gmr_agents.retrieval import knowledge_store

@@ -90,17 +90,9 @@ def _table_card(t) -> dict:
             card["combos"] = run(f"SELECT DISTINCT {', '.join(combo_cols)} FROM {ref} LIMIT {config.DATA_SKELETON_MAX_COMBOS}")
         except Exception as exc:
             log.debug("skeleton: combos for %s failed: %s", t.table_name, exc)
-    try:
-        if is_pg:
-            rows = run(f"SELECT * FROM {ref} TABLESAMPLE SYSTEM ({config.DATA_SKELETON_SAMPLE_PCT}) "
-                       f"LIMIT {config.DATA_SKELETON_SAMPLE_ROWS}")
-            if not rows:  # tiny tables: a block sample can be empty
-                rows = run(f"SELECT * FROM {ref} LIMIT {config.DATA_SKELETON_SAMPLE_ROWS}")
-        else:
-            rows = run(f"SELECT * FROM {ref} LIMIT {config.DATA_SKELETON_SAMPLE_ROWS}")
-        card["sample"] = [{k: v for k, v in r.items() if v not in (None, "", "None")} for r in rows]
-    except Exception as exc:
-        log.debug("skeleton: sample for %s failed: %s", t.table_name, exc)
+    # No sample rows (26 Nov): nothing read them (not retrieval, not a prompt), and they held
+    # real consumers' names, mobile numbers and addresses -- which must never be shipped
+    # in the deploy seed (seed/, scripts/build_seed.py).
     return card
 
 
