@@ -208,14 +208,18 @@ in the frontend compose file to the backend's public URL.
 **Deploying to a server (clean start).** The server must not inherit a developer's
 `backend/outputs/` (chats, answer cache, logs, LLM cooldowns): start it with an empty one.
 
-1. `python scripts/export_past_questions.py` (in `backend/`) and commit
-   `gmr_agents/catalog/data/past_questions.json` -- the past-question hints ship with the code.
+1. On a machine whose backend has been running (in `backend/`):
+   `python scripts/export_past_questions.py` (past-question hints ->
+   `gmr_agents/catalog/data/past_questions.json`), then `python scripts/build_seed.py`
+   (catalog + retrieval indexes with vectors + data skeleton + schema dictionary -> `seed/`,
+   personal data stripped and checked). Commit both.
 2. On the server: `python scripts/prepare_deploy.py --outputs <server outputs folder>`; add
    `--reset` to move anything found there into a backup folder.
-3. `docker compose up -d --build`. The image bakes in the embedding model (no internet at
-   runtime), runs ONE uvicorn worker (chats and the rate limiter are per process), and keeps
-   the schema catalog in `outputs/catalog_cache/`. The first start builds the catalog from
-   Athena/Postgres and embeds the indexes (~8 min); later starts reuse them.
+3. `docker compose up -d --build`. The image installs the exact tested package versions
+   (`requirements.lock`), bakes in the embedding model and tiktoken vocabulary (no internet at
+   runtime) and runs ONE uvicorn worker (chats and the rate limiter are per process). On first
+   start `seed/` is copied into `outputs/`, so the server answers within ~10 s -- nothing is
+   built before the first question; the catalog and skeleton then refresh in the background.
 
 ---
 

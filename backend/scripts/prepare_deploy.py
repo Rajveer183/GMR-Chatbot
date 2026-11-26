@@ -41,6 +41,8 @@ KNOWN = {
     "digests": "daily digests built from this machine's logs",
     "models": "embedding model downloads (the Docker image ships its own)",
 }
+# (knowledge.json here would be kept by the app over the shipped seed -- so it is reported
+# like everything else: a server must start from the seed, not a developer's copy.)
 
 
 def _env_values(path: str) -> dict[str, str]:
@@ -107,6 +109,15 @@ def main() -> int:
     else:
         print("  !!  past_questions.json missing -- run scripts/export_past_questions.py")
         problems += 1
+
+    seed = os.path.join(BACKEND, "seed")
+    missing = [p for p in ("knowledge.json", os.path.join("catalog", "mdm_catalog.json"),
+                           os.path.join("catalog", "wfm_catalog.json")) if not os.path.exists(os.path.join(seed, p))]
+    if missing:
+        print(f"  !!  seed/ incomplete ({', '.join(missing)}) -- run scripts/build_seed.py, or the first start builds for minutes")
+        problems += 1
+    else:
+        print("  OK  deploy seed present: the server answers at once, nothing built at startup")
 
     print("ready" if problems <= 0 else "needs attention (see !! above)")
     return 0 if problems <= 0 else 1
