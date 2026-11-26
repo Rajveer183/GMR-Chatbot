@@ -9,6 +9,65 @@ import { toSpeechWav } from "../utils/wav";
 // AIWorkspace, every character re-rendered the whole chat -- every past answer's
 // charts and full result tables -- which made typing visibly lag in long sessions.
 
+/** A pause this long after speaking ends a voice question: the mic stops and it is sent. */
+const SILENCE_SEND_MS = 2000;
+
+/** Watch a mic stream's loudness and call `onPause` once the speaker has said something
+ * and then stayed quiet for SILENCE_SEND_MS. The quiet level is learned from the room
+ * (a slow-moving noise floor), so a fan or office hum is not taken for speech. Returns
+ * a cleanup function. Nothing fires until speech has been heard, so a mic opened and
+ * left silent waits (the 60 s cap still applies). */
+function watchForPause(stream: MediaStream, onPause: () => void): () => void {
+  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return () => {};
+  let ctx: AudioContext;
+  try {
+    ctx = new Ctx();
+  } catch {
+    return () => {};
+  }
+  const source = ctx.createMediaStreamSource(stream);
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 1024;
+  source.connect(analyser);
+  const buf = new Float32Array(analyser.fftSize);
+  let floor = 0.01;
+  let heardSpeech = false;
+  let lastVoice = performance.now();
+  let done = false;
+  const timer = window.setInterval(() => {
+    analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    const rms = Math.sqrt(sum / buf.length);
+    const threshold = Math.max(0.015, floor * 3);
+    const now = performance.now();
+    if (rms > threshold) {
+      heardSpeech = true;
+      lastVoice = now;
+    } else {
+      // Track the room's quiet level only while not speaking.
+      floor = floor * 0.95 + rms * 0.05;
+      if (heardSpeech && now - lastVoice >= SILENCE_SEND_MS) {
+        stop();
+        onPause();
+      }
+    }
+  }, 100);
+  function stop() {
+    if (done) return;
+    done = true;
+    window.clearInterval(timer);
+    try {
+      source.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    void ctx.close().catch(() => {});
+  }
+  return stop;
+}
+
 export interface ChatInputHandle {
   clear: () => void;
   focus: () => void;
@@ -51,6 +110,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const [transcribing, setTranscribing] = useState(false);
     const recorderRef = useRef<MediaRecorder | null>(null);
     const recordTimerRef = useRef<number | null>(null);
+    // Silence watch for the recorder: an AudioContext analyser polled on an interval.
+    const silenceStopRef = useRef<(() => void) | null>(null);
+    // Set when the recorder stopped on a pause (not the mic button): the transcript is sent.
+    const autoSendRef = useRef(false);
+    const onSubmitRef = useRef(onSubmit);
+    onSubmitRef.current = onSubmit;
     const speechActive = listening || recording;
 
     // Start at one line and grow with the text (up to the CSS max-height).
@@ -82,9 +147,23 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       if (listening) setQuestion(transcript);
     }, [transcript, listening]);
 
+    // Browser recognizer: once something has been said, a 2-second pause (no transcript
+    // change) ends the question -- the mic stops and the text is sent.
+    useEffect(() => {
+      if (!listening) return;
+      const text = transcript.trim();
+      if (!text) return;
+      const timer = window.setTimeout(() => {
+        SpeechRecognition.stopListening();
+        onSubmitRef.current(text);
+      }, SILENCE_SEND_MS);
+      return () => window.clearTimeout(timer);
+    }, [transcript, listening]);
+
     useEffect(() => {
       return () => {
         SpeechRecognition.stopListening();
+        silenceStopRef.current?.();
         if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
         const recorder = recorderRef.current;
         if (recorder) {
@@ -102,6 +181,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       if (transcribing) return;
       const active = recorderRef.current;
       if (active && active.state !== "inactive") {
+        autoSendRef.current = false;
         active.stop();
         return;
       }
@@ -124,15 +204,22 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       };
       recorder.onstop = () => {
         if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
+        silenceStopRef.current?.();
         stream.getTracks().forEach((track) => track.stop());
         recorderRef.current = null;
         setRecording(false);
+        const send = autoSendRef.current;
+        autoSendRef.current = false;
         const clip = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
         if (!clip.size) return;
         setTranscribing(true);
         toSpeechWav(clip)
           .then((wav) => apiClient.speechToText(wav))
           .then(({ text }) => {
+            if (send && text.trim()) {
+              onSubmitRef.current(text.trim());
+              return;
+            }
             setQuestion(text);
             inputRef.current?.focus({ preventScroll: true });
           })
@@ -140,9 +227,15 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           .finally(() => setTranscribing(false));
       };
       recorderRef.current = recorder;
+      autoSendRef.current = false;
       recorder.start();
       setQuestion("");
       setRecording(true);
+      silenceStopRef.current = watchForPause(stream, () => {
+        if (recorder.state === "inactive") return;
+        autoSendRef.current = true;
+        recorder.stop();
+      });
       // A forgotten mic stops itself after a minute (one question, not a meeting).
       recordTimerRef.current = window.setTimeout(() => {
         if (recorder.state !== "inactive") recorder.stop();
