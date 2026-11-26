@@ -41,21 +41,31 @@ _TICKET_RE = re.compile(r"ticket|complaint|o&m|\bom\b", re.I)
 _READINGS_RE = re.compile(r"block ?(?:load|data|readings?)|blockload|daily (?:usage|readings?)|\bhes data|"
                           r"communicat|reporting|readings?", re.I)
 _TICKET_READING_TABLES = ["unified_active_complaints", "block_usage"]
+# Installed meters checked against their first readings (25 Nov: 'installed in July, how many sent daily usage
+# within 7 days, zone-wise'): per meter, installations (Athena) x daily_usage (Athena).
+_INSTALL_RE = re.compile(r"\binstall", re.I)
+_INSTALL_READING_TABLES = ["unified_installations", "daily_usage"]
 
-PLAN_HINT = (
+_HINT_BASE = (
     "CROSS-SYSTEM QUESTION: WFM tables (public.* on Postgres, gmr_wfm_silver.* on Athena) and MDM tables (hes_gold.* "
     "on Athena) are different systems. Put one system's figures in the main SQL and the other's in "
     "extra_queries, each grouped by the SAME key (project / zone / circle, UPPER(name)) and each following its own "
     "topic rules (MDM: one month, the dashboard default when none is asked). The answer lines them up by that key. "
+    "Never JOIN a hes_gold / hes_silver table to a public.* (Postgres) table. ")
+_HINT_SAT = (
     "EXCEPTION -- MDM meters filtered by their SAT status ('flagged meters which are SAT done', 'not SAT'): one Athena "
     "query, the MDM card table JOINed per meter to (SELECT DISTINCT meter_serial_number FROM "
     "gmr_wfm_silver.sat_meter_mappings) s ON s.meter_serial_number = <hes_gold table>.meter_no -- SAT done = matched, "
     "not SAT = LEFT JOIN ... WHERE s.meter_serial_number IS NULL; keep the card's own filters and month rule, and give "
-    "the card's figure too (e.g. COUNT(*) AS flagged, COUNT(s.meter_serial_number) AS sat_done). "
-    "Same for MDM meters that HAVE open O&M complaints / tickets ('net meters not exporting which have open "
+    "the card's figure too (e.g. COUNT(*) AS flagged, COUNT(s.meter_serial_number) AS sat_done) -- but a threshold the "
+    "user states replaces the card's flag ('average power factor below 0.8' = avg_pf < 0.8 AND severity <> 'NoData', "
+    "no severity / ageing_days filter). ")
+_HINT_COMPLAINTS = (
+    "MDM meters that HAVE open O&M complaints / tickets ('net meters not exporting which have open "
     "complaints'): JOIN per meter to (SELECT DISTINCT UPPER(TRIM(old_meter_serial_number)) AS m FROM "
     "gmr_wfm_silver.unified_active_complaints) c ON c.m = UPPER(TRIM(<hes_gold table>.meter_no)) -- never two zone "
-    "totals side by side for a 'which have' question. "
+    "totals side by side for a 'which have' question. ")
+_HINT_TICKET_READINGS = (
     "EXCEPTION -- O&M tickets checked against block / meter readings ('were the meters of raised tickets communicating "
     "as per block data'): one Athena query per meter AND day: tickets t = SELECT DISTINCT UPPER(TRIM("
     "old_meter_serial_number)) AS meter_no, CAST(complaint_created_date AT TIME ZONE 'Asia/Kolkata' AS date) AS d, "
@@ -68,8 +78,37 @@ PLAN_HINT = (
     "as silent; say how many days were checked; then LEFT JOIN u ON u.meter_no = "
     "t.meter_no AND u.data_date = t.d: communicating = matched (blocks > 0), not communicating = unmatched; also "
     "full day = blocks >= 46 of 48, partial = 1-45; give tickets checked, communicating (full / partial), not "
-    "communicating (and by complaint_type). Not daily_usage (a register read, misses meters that sent blocks). Never "
-    "JOIN a hes_gold / hes_silver table to a public.* (Postgres) table.")
+    "communicating (and by complaint_type). Not daily_usage (a register read, misses meters that sent blocks). ")
+_HINT_INSTALL_READINGS = (
+    "EXCEPTION -- installed meters checked against their first readings ('meters installed in July, how many sent daily "
+    "usage within 7 days'): one Athena query per meter: i = SELECT UPPER(TRIM(new_meter_serial_number)) AS meter_no, "
+    "MIN(mi_date) AS d, MAX(UPPER(TRIM(zone))) AS zone FROM gmr_wfm_silver.unified_installations WHERE mi_date in the "
+    "month AND TRIM(COALESCE(new_meter_serial_number,'')) <> '' AND UPPER(TRIM(report_category)) IN ('CONSUMER','DTR',"
+    "'FEEDER') GROUP BY 1; u = SELECT meter_no, data_date FROM hes_silver.daily_usage WHERE data_date BETWEEN the "
+    "month's 1st AND its last day + N days GROUP BY 1, 2; days = SELECT data_date FROM u GROUP BY data_date HAVING "
+    "COUNT(*) >= 2000000 (full HES days); checkable = EXISTS a days.data_date BETWEEN i.d AND i.d + INTERVAL 'N' DAY; "
+    "sent = a u row for the meter in that window. Give installed, checkable, sent and sent % of checkable per place "
+    "(ROLLUP, label zone_name) and say HES data has gaps (daily_usage ends 23 Jul 2026), so later installs cannot be "
+    "checked. ")
+PLAN_HINT = _HINT_BASE + _HINT_SAT + _HINT_COMPLAINTS + _HINT_TICKET_READINGS + _HINT_INSTALL_READINGS
+
+
+def plan_hint(question: str) -> str:
+    """The cross-system hint with only the recipes this question needs (the full hint is ~770 tokens and pushed
+    25 Nov's installs x daily usage prompt past Groq's 8,000 tokens-per-minute limit)."""
+    q = str(question or "")
+    ticket = bool(_TICKET_RE.search(q))
+    readings = bool(_READINGS_RE.search(q))
+    parts = [_HINT_BASE]
+    if _METER_SAT_RE.search(q):
+        parts.append(_HINT_SAT)
+    if ticket and readings:
+        parts.append(_HINT_TICKET_READINGS)
+    elif ticket:
+        parts.append(_HINT_COMPLAINTS)
+    elif _INSTALL_RE.search(q) and readings:
+        parts.append(_HINT_INSTALL_READINGS)
+    return "".join(parts) if len(parts) > 1 else PLAN_HINT
 
 
 # A planner refusal whose only reason is that the data sits in two systems / engines (25 Nov: 'SAT status and reverse
@@ -121,6 +160,8 @@ def widen(question: str, triage: dict, other: str) -> dict:
         extra_tables = [_SAT_TABLE, *[t for t in extra_tables if t != _SAT_TABLE]]
     if _TICKET_RE.search(str(question or "")) and _READINGS_RE.search(str(question or "")):
         extra_tables = [*_TICKET_READING_TABLES, *[t for t in extra_tables if t not in _TICKET_READING_TABLES]]
+    elif _INSTALL_RE.search(str(question or "")) and _READINGS_RE.search(str(question or "")):
+        extra_tables = [*_INSTALL_READING_TABLES, *[t for t in extra_tables if t not in _INSTALL_READING_TABLES]]
     elif other == "wfm" and _TICKET_RE.search(str(question or "")):
         # MDM meters that have open complaints: the per-meter ticket table (Athena), not only the gold snapshots.
         extra_tables = ["unified_active_complaints", *[t for t in extra_tables if t != "unified_active_complaints"]]

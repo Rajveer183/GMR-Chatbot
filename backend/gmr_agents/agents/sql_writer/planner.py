@@ -124,8 +124,8 @@ def _plan_prompt(triage: dict, catalog, previous: dict | None) -> tuple[str, lis
                           header="RELEVANT COLUMNS (retrieved for this question, with their REAL stored values -- use "
                                  "these exact spellings in filters):"))
     if triage.get("cross_domain"):
-        from gmr_agents.agents.sql_writer.cross_domain import PLAN_HINT as _XD_HINT
-        sections.append(S("cross_domain", 1, [_XD_HINT], required=True))
+        from gmr_agents.agents.sql_writer.cross_domain import plan_hint as _xd_hint
+        sections.append(S("cross_domain", 1, [_xd_hint(question)], required=True))
     if _stats.wanted(question):
         # Statistics are computed by code from the rows (presentation/stats.py): ask for a series.
         sections.append(S("analysis_rows", 1, [_stats.PLAN_HINT], required=True))

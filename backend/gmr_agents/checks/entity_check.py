@@ -442,8 +442,18 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
             # Readings matched per meter + day to O&M ticket meters (gmr_wfm_silver, 25 Nov: 'were the ticket meters
             # communicating as per block data'). Cost is per day scanned, not per meter (block_usage ~0.45 GB a day
             # for meter_no + data_date, measured 25 Nov), so a ticket check may read up to one month, both ends pinned.
-            ticket_join = "gmr_wfm_silver." in low and re.search(r"\bmeter_no\b", low)
-            if not ticket_join and not re.search(r"\bmeter_no\s*(?:=\s*'|in\s*\(\s*'|in\s*\(\s*select\s+meter_no\s+from\s+hes_gold\.dim_meter\b)", low):
+            per_meter = "gmr_wfm_silver." in low and re.search(r"\bmeter_no\b", low)
+            ticket_join = per_meter and re.search(r"\bgmr_wfm_silver\.unified_\w*complaints\b", low)
+            # Installed meters checked against their first readings ('installed in July, how many sent daily usage
+            # within 7 days', 25 Nov): per meter like tickets, but the tickets' gap/tail wording does not apply.
+            install_join = per_meter and not ticket_join and re.search(r"\bgmr_wfm_silver\.unified_installations\b", low)
+            if install_join and not re.search(r"\bselect\s+(?:distinct\s+)?(?:\w+\.)?data_date\s+from\b", low):
+                problems.append(f"HES readings have gaps (July 2026: 27-30 Jun, 5-8, 13-16, 20-23 Jul; none after 23 "
+                                f"Jul in daily_usage): count only meters whose window holds a full HES day -- a days "
+                                f"CTE (SELECT data_date FROM <the {t} CTE> GROUP BY data_date HAVING COUNT(*) >= "
+                                "2000000) and EXISTS a day BETWEEN install date AND install date + N days -- report "
+                                "installed, checkable and sent")
+            if not per_meter and not re.search(r"\bmeter_no\s*(?:=\s*'|in\s*\(\s*'|in\s*\(\s*select\s+meter_no\s+from\s+hes_gold\.dim_meter\b)", low):
                 problems.append(f"hes_silver.{t} is huge: filter meter_no = '<serial>' (or meter_no IN (SELECT meter_no "
                                 "FROM hes_gold.dim_meter WHERE consumer_id = ...)) -- never a place filter instead")
             days = re.findall(r"date\s*'(\d{4}-\d{2}-\d{2})'", low)
@@ -466,9 +476,10 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
                 problems.append("block_usage for ticket meters: pin BOTH ends -- data_date BETWEEN DATE '...' AND DATE "
                                 "'...' (at most one month; no window asked = July 2026)")
             elif len(days) >= 2 and (date.fromisoformat(max(days)) - date.fromisoformat(min(days))).days > \
-                    (3 if t == "block_usage" and not ticket_join else 32):
+                    (3 if t == "block_usage" and not ticket_join else 40 if install_join else 32):
                 problems.append("block_usage: at most 3 days per query (~0.5 GB a day) -- use daily_usage for consumption "
                                 "over a longer range" if t == "block_usage" and not ticket_join else
+                                f"{t}: at most the install month plus the follow-up days per query" if install_join else
                                 f"{t}: at most one month per query")
             if re.search(r"select\s+\*", low):
                 problems.append(f"hes_silver.{t}: name the columns (no SELECT *): every extra column is scanned")
@@ -502,6 +513,14 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
     return problems
 
 
+# A power-factor threshold the user states ('average power factor below 0.8', 'PF < 0.5', 'min pf under .7').
+_PF_THRESHOLD_RE = re.compile(r"\b(?:power factor|pf)\b[^.?;]{0,25}?(?:below|under|less than|lower than|<=?|above|over|"
+                              r"more than|greater than|>=?)\s*0?\.\d", re.I)
+# ... unless the user also asks for the card's flagged meters.
+_PF_CARD_WORDS_RE = re.compile(r"\blow (?:power factor|pf)\b|\bflagged\b|\bseverity\b|\bageing\b|\bcritical\b|"
+                               r"\bborderline\b|\bpoor\b", re.I)
+
+
 def _card_problems_nov10(question: str, sql_texts: list[str], asked: str | None = None) -> list[str]:
     """Cards added 10 Nov 2026. Each rule names the wrong figure it prevents, measured on live July data."""
     problems: list[str] = []
@@ -526,6 +545,14 @@ def _card_problems_nov10(question: str, sql_texts: list[str], asked: str | None 
                 and not re.search(r"\bmeter_no\s*=\s*'", low):
             problems.append("a Low PF finding = severity NOT IN ('Normal', 'NoData') AND ageing_days >= 3 on "
                             "lpf2_low_power_factor_meters (the card's rule; 868,698 without the ageing filter vs 711,642)")
+        # Live 25 Nov: 'SAT-cleared meters with average power factor below 0.8 in July' kept the card's flag
+        # (severity + ageing_days >= 3) -> 116,554 for 144,708. A PF threshold the user states is its own filter.
+        if has("lpf2_low_power_factor_meters") and _PF_THRESHOLD_RE.search(q) and not _PF_CARD_WORDS_RE.search(q) \
+                and re.search(r"\b(?:avg_pf|min_pf)\s*[<>]", low) \
+                and re.search(r"\bageing_days\s*>=?\s*[1-9]|\bseverity\s+not\s+in\s*\(\s*'normal'", low):
+            problems.append("the question sets its own PF threshold: filter avg_pf / min_pf on it with severity <> "
+                            "'NoData' only -- the Low PF card's flag (severity NOT IN ('Normal','NoData') AND "
+                            "ageing_days >= 3) is for 'low PF / flagged' meters, not a stated threshold")
         # Live 10 Nov: 'median low PF % of flagged DT meters' took a percentile of rollup group means (40.19 vs 62.9).
         if has("lpf2_low_power_factor") and re.search(r"\bapprox_percentile\s*\(\s*(?:\w+\.)?avg_low_pf_pct\b", low):
             problems.append("a median / percentile of low PF % is over meters: APPROX_PERCENTILE(low_pf_pct, p) FROM "
@@ -1943,8 +1970,13 @@ def _rollup_coalesce_problems(sql_texts: list[str]) -> list[str]:
         sl = (s or "").lower()
         if not re.search(r"\brollup\b|\bgrouping\s+sets\b|\bcube\b", sl):
             continue
+        # Only columns the ROLLUP rolls up: COALESCE(new_meter_serial_number, '') <> '' in a WHERE is a filter, not a
+        # label (26 Nov: flagged on the installs x daily_usage query, whose ROLLUP is on zone).
+        rolled = set()
+        for inner in re.findall(r"(?:\brollup|\bcube|\bgrouping\s+sets)\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)", sl):
+            rolled.update(re.findall(r"\b(\w+)\b", inner))
         for col in set(re.findall(r"coalesce\s*\(\s*(?:upper\s*\(|lower\s*\()?\s*(?:\w+\.)?(\w+)\s*\)?\s*,\s*'[^']*'\s*\)", sl)):
-            if not re.search(rf"grouping\s*\(\s*(?:\w+\.)?{col}\s*\)", sl):
+            if col in rolled and not re.search(rf"grouping\s*\(\s*(?:\w+\.)?{col}\s*\)", sl):
                 return [f"the ROLLUP total row has {col} = NULL, so COALESCE({col}, '...') labels the TOTAL as an item and "
                         f"it is counted twice: write CASE WHEN GROUPING({col}) = 1 THEN 'Total' WHEN {col} IS NULL THEN "
                         "'<label>' ELSE ... END"]
