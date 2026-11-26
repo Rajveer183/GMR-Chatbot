@@ -165,6 +165,20 @@ def detect(text: str) -> str | None:
     return None
 
 
+# 26 Nov: 'set Bhi Bata De' (= 'SAT bhi bata de', also tell SAT) got "I didn't understand ... see or set?".
+# Speech-to-text and quick typing write SAT as 'set' / 'sat'. In a Hinglish message 'set' is never the
+# English verb the user meant (nothing can be set from the chat), so it is read as SAT. ('saat' = seven: left alone.)
+_SAT_MISHEARD = re.compile(r"(?<![\w-])(?:set|sat)(?![\w-])", re.IGNORECASE)
+
+
+def fix_misheard_terms(text: str) -> str:
+    """'set bhi bata de' -> 'SAT bhi bata de' (Hinglish messages only; English text is unchanged)."""
+    text = str(text or "")
+    if detect(text) != "hinglish" or not _SAT_MISHEARD.search(text):
+        return text
+    return _SAT_MISHEARD.sub("SAT", text)
+
+
 # Explicit requests: 'in Hindi', 'into English', 'Hindi mein', 'हिंदी में', 'Tamil language' ...
 _NAMES: dict[str, tuple[str, ...]] = {
     "en": ("english", "angrezi", "angreji", "अंग्रेज़ी", "अंग्रेजी", "इंग्लिश"),
