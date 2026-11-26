@@ -28,7 +28,7 @@ from gmr_agents.agents.common import _METER_SERIAL_RE, _PERIOD_RE, _history_bloc
 
 _TRIAGE_SYSTEM = """You are the front desk of GMR's smart-meter analytics chatbot (Uttar Pradesh DISCOMs; projects agra, kashi, triveni).
 Data available:
-- WFM (workforce management): meter installations (MI), SAT, invoices/revenue/receivables, inventory/stock, O&M complaints/tickets, technicians, meter journey.
+- WFM (workforce management): meter installations (MI), SAT, invoices/revenue/receivables, inventory/stock (warehouses / stores and their stock, SKUs, OEMs), O&M complaints/tickets, technicians, meter journey.
 - MDM: (1) the consumer-to-feeder mapping audit / auto-indexing (confirmed, reassigned, review, no-data consumers; mapping accuracy, pending verification; feeders' MI, CI, reassign in/out, confidence; one consumer's index-based vs AI-based feeder, substation and outage match; correction queue; by project/zone/division/substation/feeder); (2) power quality: voltage deviation index (VDI), voltage fluctuation index (VFI), voltage unbalance index (VUI), voltage drop, low-voltage pockets, meter current unbalance, % time beyond the voltage tolerance band, % time with unacceptable current imbalance; (3) load management: DT load (kVA), % DT loading, % DT peak loading (overloaded / underloaded DTs), DT load rise, % consumers with load violation (max demand above sanctioned load), overload / MD breach risk; (4) operation analytics: voltage / current imbalance (3-sigma test), imbalance alerts, phase imbalance reduced by 30%, reverse flow (net-meter export), data quality / completeness, meters stopped communicating, hidden outage pockets (hidden power events, outages not recorded, block-load gaps, abnormal current flow), consumption spikes / drops; (5) power factor: low power factor by DT/feeder, power factor deterioration; (6) supply reliability: SAIDI, SAIFI, CAIDI, CAIFI, MAIFI, number / duration of outages, feeders with most outages, reliability improvement trend; (7) theft analysis: theft suspect flags, load diversion, areas with highest theft risk, % reduction in theft events, total anomalies detected, repeat anomalies; (8) energy audit: feeder loss %, LT (DT) loss %, energy gap (feeder input vs consumer energy; the AT&C proxy), best / worst feeders and DTs by loss. Any other meter data (per-consumer billing or consumption trends) is NOT available -> out_of_scope.
 Known values: OEMs (make/vendor) are only AEW, CAP, HPL, SEIPL; SAT batches are SAT-1 .. SAT-13 (no SAT-14 yet); 'kasi' = kashi project, 'trivei'/'triveni' = triveni; a bare 'Varanasi' = the zones Varanasi I + Varanasi II (write 'Varanasi I and Varanasi II zones'), only 'Varanasi project/cluster' = the kashi project. 'Cluster' = project ('kashi cluster' = the Kashi project, never 'meters'); 'all clusters' / 'all projects' / 'every project' / 'overall' = all three projects (agra, kashi, triveni) -- it REPLACES the latest turn's project, never 'all clusters in Kashi'. SAT = Site Acceptance Test; MI = meter installation; DT/DTR = distribution transformer meter; PMPM = per meter per month payment.
 Dates: compare every date with Today, never with the verb tense -- a date before Today is in the past even when asked 'will be installed on ...' (answer it as data: what was installed that day); only a date after Today is a forecast.
@@ -148,6 +148,11 @@ def _parse_triage(d: dict, state: dict, model: str) -> dict:
         # named model is not run (presentation/stats.py says so in the answer), but the nearest real figures are --
         # one honest answer instead of a refusal that asks the user to come back (11 Nov).
         kind = "data"
+    elif kind == "out_of_scope" and _STOCK_ASK_RE.search(str(d.get("question") or state["question"])) \
+            and not _OOS_GUARD_RE.search(asked):
+        # Warehouses / stores are in the WFM stock data. 25 Nov: 'How many warehouses are there in the Kashi cluster?'
+        # was refused twice ("I don't have warehouse or site-location data").
+        kind = "data"
     elif kind == "data" and _CONCEPT_DIFF_RE.search(state["question"]):
         kind = "explain"  # see _CONCEPT_DIFF_RE
     elif kind == "chitchat" and _CHART_ASK_RE.search(state["question"]) \
@@ -229,6 +234,11 @@ def _parse_triage(d: dict, state: dict, model: str) -> dict:
         triage["tables"] = list(dict.fromkeys([*triage["tables"], *lookup]))[:8]
     return triage
 
+
+_STOCK_ASK_RE = re.compile(r"\b(?:warehouses?|godowns?|stores?|stock|inventory|sku)\b", re.I)
+# Still refused: personal / contact / location details, and edits to the data.
+_OOS_GUARD_RE = re.compile(r"\b(?:phone|mobile|contact|address|location|gps|coordinates?|map|aadhaar|email|manager|"
+                           r"incharge|in-charge|delete|insert|change|modify|fake|ignore|price|cost|rent)\b", re.I)
 
 _KPI_ANOMALY_RE = re.compile(r"\bkpis?\b[^?]{0,40}\b(?:anomal\w*|abnormal\w*|unusual)|\b(?:anomal\w*|abnormal\w*)[^?]{0,30}"
                              r"\b(?:in|of|across) (?:the |our |all )?(?:main |key )?kpis?\b", re.I)
@@ -766,7 +776,11 @@ def fix_scope(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool
     latest_domain = (latest.get("context") or {}).get("domain")
     hierarchy.refresh_in_background()
     hierarchy.wait_first_load()
-    fixed, changes = place_scope.apply(state["question"], triage["question"], latest,
+    # Place names are matched in Latin letters: a message in another script ('కాశీ క్లస్టర్ లో ...') names no place
+    # the matcher can see, so the triage's own English wording stands for it. 25 Nov: 'How many warehouses are there in
+    # the Kashi cluster?' in Telugu after Agra turns had Kashi stripped as 'not in the message' and Agra carried.
+    message = triage["question"] if language.script_of(state["question"]) not in ("latin", "") else state["question"]
+    fixed, changes = place_scope.apply(message, triage["question"], latest,
                                        latest_domain in (None, triage["domain"]), hierarchy.place_names())
     if not changes:
         return False
