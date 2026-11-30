@@ -1184,13 +1184,17 @@ table_descriptions:
     ('Non_Communicating_3_30_Days' / '_31_60_Days' / '_61_90_Days' / '_More_than_90_Days'), window_end (last data
     day), category, cluster, zone..sub_division. HES readings, not O&M tickets.
   hidden_outage_summary: >-
-    Hidden Outage Pockets card (+ its four detector rows): one row per meter x detector per month -- detector
-    'hidden_power_event' / 'outage_not_recorded' / 'unreported_blockload_gap' / 'abnormal_current_flow',
-    total_block_count_flagged (flagged half-hours), total_block_count (half-hours checked), pct_blocks_flagged,
-    total_flagged_occurrences / total_occurrences (outages), days_affected, first_slot / last_slot (UTC), category,
-    cluster, zone..sub_division, feeder_code. data_date = month 1st. Not outage counts / SAIDI. 2026-10 holds only
-    the 'unreported_blockload_gap' detector for Kashi (outages from event logs while block readings end in August, so
-    nearly every meter is flagged) -- not a usable month for this card.
+    Hidden Outage Pockets card (Meters Flagged + one card per check): one row per meter x detector per month, only
+    meters with 2+ flagged half-hours for that check -- detector 'hidden_power_event' (Hidden Power Events: energy in
+    a half-hour fully inside a reported outage) / 'outage_not_recorded' (Outages Not Recorded: 2+ dead stretches of
+    2h+ no reported outage touches) / 'unreported_blockload_gap' (Unreported Data Gaps: half-hour missing mid-day, no
+    outage reported) / 'abnormal_current_flow' (current on a phase with no voltage), total_block_count_flagged
+    (flagged half-hours), total_block_count (half-hours checked), pct_blocks_flagged, total_flagged_occurrences /
+    total_occurrences (outage records / dead stretches / gaps, per check), days_affected, first_slot / last_slot
+    (UTC), category, cluster, zone..sub_division, feeder_code. data_date = month 1st. Not outage counts / SAIDI.
+    Jun-Aug rebuilt 26 Nov 2026 (July = all four checks; June, August = Abnormal Current Flow only). 2026-10 was not
+    rebuilt: only 'unreported_blockload_gap' for Kashi on the old rules (nearly every meter flagged) -- not a usable
+    month for this card.
   hidden_outage_events: >-
     Slot-level rows behind hidden_outage_summary: one row per flagged 30-minute slot (slot UTC, detector, detail),
     month_date + data_date (day). 300M+ rows a month -- only for one meter (WHERE meter_no AND month_date).

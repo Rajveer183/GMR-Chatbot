@@ -109,3 +109,4 @@ rejected:
   - {trace_id: 84b4243e, question: "Supplied minus installed is about 1.68 lakh, but stock shows 1.21 lakh. Where are the other ≈47,500 meters?", reason: "stock gap: supplied - consumed - replacements - installs (-4,239,410)"}
   - {trace_id: fbaef48a, question: "Which project is worst?", reason: "eligible pending from SAT flags (96,373) not the Non-SAT card"}
   - {trace_id: 08386d90, question: "Which technician is responsible for Triveni's low productivity?", reason: "named one technician as lowest instead of the team view"}
+  - {trace_id: 616d1cf8, question: "Write a short post-incident report on hidden outage pockets in the latest month", reason: "October hidden outage quoted (old rules, not rebuilt) + dropped % slots / events tiles; card = meters per check since 26 Nov 2026"}

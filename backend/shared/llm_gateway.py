@@ -104,13 +104,60 @@ def _scan_object(text: str, start: int) -> tuple[int | None, int | None]:
     return None, last_member_end
 
 
+_JSON_ESCAPES = set('"\\/bfnrtu')
+_CONTROL_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def _repair_json(text: str) -> str:
+    """Near-JSON -> JSON, string-aware: inside strings, raw line breaks / tabs are escaped and an invalid escape
+    (Gemini's \\' in "the \\'this month\\' filter") keeps its character; outside strings, a bare key (`parts: []`)
+    is quoted. 30 Nov: such replies were 3% of all tokens (since 13 Nov), each thrown away and re-asked of the next
+    model. String contents never change meaning -- only how they are written."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                nxt = text[i + 1]
+                # \' -> ' ; any other invalid escape keeps its backslash as text (a SQL regex '\d+' must stay \d+)
+                out.append(ch + nxt if nxt in _JSON_ESCAPES else ("'" if nxt == "'" else "\\\\" + nxt))
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            out.append(_CONTROL_ESCAPES.get(ch, ch if ch >= " " else ""))
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+        elif ch == "-" and re.match(r"\s+\"", text[i + 1:]):
+            pass  # a YAML-style '- "topics": [' slipped into the object (Gemini lite, 30 Nov): never valid JSON
+        elif ch.isalpha() or ch == "_":
+            m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[i:])
+            word = m.group(0)
+            prev = "".join(out).rstrip()[-1:]
+            if prev in ("{", ",") and re.match(r"\s*:", text[i + len(word):]):
+                out.append(f'"{word}"')
+            else:
+                out.append(word)
+            i += len(word)
+            continue
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _loads(candidate: str) -> Any | None:
     for attempt in (candidate, _TRAILING_COMMA_RE.sub(r"\1", candidate)):
         try:
             return json.loads(attempt)
         except json.JSONDecodeError:
             continue
-    return None
+    # Only when strict parsing failed: every reply that parses today is read exactly as before.
+    try:
+        return json.loads(_TRAILING_COMMA_RE.sub(r"\1", _repair_json(candidate)))
+    except (json.JSONDecodeError, re.error):
+        return None
 
 
 def extract_json(text: str | None, required: tuple[str, ...] | None = None) -> Any | None:
@@ -125,6 +172,8 @@ def extract_json(text: str | None, required: tuple[str, ...] | None = None) -> A
     if fenced:
         candidate = fenced.group(1).strip()
     data = _loads(candidate)
+    if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+        return data[0]  # '[{...}]' -- the object wrapped in a list (Gemini lite triage, seen Nov)
     if data is not None:
         return data
     start = candidate.find("{")
@@ -418,7 +467,8 @@ def estimate_cost(provider: str, model: str, prompt_tokens: int, completion_toke
 
 
 def _record(task: str, provider: str, model: str, status: str, ms: float, *, prompt_tokens=None,
-            completion_tokens=None, error: str | None = None, cached_tokens: int | None = None) -> None:
+            completion_tokens=None, error: str | None = None, cached_tokens: int | None = None,
+            reply: str | None = None, finish: str | None = None, usage: dict | None = None) -> None:
     scope = _SCOPE.get()
     rec = {
         "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "trace_id": scope.trace_id if scope else None,
@@ -428,6 +478,12 @@ def _record(task: str, provider: str, model: str, status: str, ms: float, *, pro
     }
     if error:
         rec["error"] = error[:300]
+    if reply is not None:
+        # An unparseable reply in full (30 Nov: the first 200 characters hid the cause of 82% of the bad_json
+        # tokens) with why it stopped and the provider's usage (reasoning tokens) -- llm_calls.jsonl only.
+        rec["reply"] = reply[:6000]
+        rec["finish_reason"] = finish
+        rec["usage"] = usage
     if prompt_tokens or completion_tokens:
         rec["cost_usd"] = estimate_cost(provider, model, prompt_tokens or 0, completion_tokens or 0)
     if status.startswith("ok"):
@@ -466,7 +522,8 @@ def _try_model(task: str, provider: str, model: str, system: str, prompt: str, m
         data = extract_json(content, _REQUIRED_FIELDS.get(task))
         if not isinstance(data, dict):
             _record(task, provider, model, "bad_json", ms, prompt_tokens=usage.get("prompt_tokens"),
-                    completion_tokens=usage.get("completion_tokens"), error=(content or "")[:200])
+                    completion_tokens=usage.get("completion_tokens"), error=(content or "")[:200],
+                    reply=content or "", finish=choices[0].get("finish_reason") if choices else None, usage=usage)
             raise _Skip("unparseable reply")
         _record(task, provider, model, "ok", ms, prompt_tokens=usage.get("prompt_tokens"),
                 completion_tokens=usage.get("completion_tokens"), cached_tokens=_cached_tokens(usage))
@@ -532,7 +589,7 @@ def _fail_status(task, provider, model, st, status, resp, ms, system, prompt, ma
         if isinstance(data, dict):
             _record(task, provider, model, "ok_recovered", ms)
             return LLMResult(data, model, provider, None, None, ms)
-        _record(task, provider, model, "bad_json", ms, error=text)
+        _record(task, provider, model, "bad_json", ms, error=text, reply=failed or "")
         raise _Skip("invalid JSON")
     if status == 400:
         rejected = [p for p in ("top_k", "top_p", "temperature") if p in text.lower()]
@@ -772,7 +829,9 @@ def _try_model_stream(task, provider, model, system, prompt, max_tokens, tempera
     ms = (time.perf_counter() - t0) * 1000
     data = extract_json(stream.buf, _REQUIRED_FIELDS.get(task))
     if not isinstance(data, dict):
-        _record(task, provider, model, "bad_json", ms, error=stream.buf[:200])
+        _record(task, provider, model, "bad_json", ms, prompt_tokens=usage.get("prompt_tokens"),
+                completion_tokens=usage.get("completion_tokens"), error=stream.buf[:200], reply=stream.buf,
+                usage=usage)
         if sent_any:
             raise _StreamBroken("unparseable reply after text was sent")
         raise _Skip("unparseable reply")

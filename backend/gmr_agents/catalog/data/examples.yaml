@@ -3993,43 +3993,46 @@ examples:
              window_end AS data_up_to, zone, circle
       FROM hes_gold.communication_failures WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND meter_no = 'AL1516111'
 
-  - q: ["Hidden outage pockets", "hidden outages total flagged meters", "how many meters have hidden outages"]
-    note: "Consolidated card: a meter counts once across detectors; % slots flagged = SUM(flagged)/SUM(checked) half-hours."
+  - q: ["Hidden outage pockets", "hidden outages meters flagged", "how many meters have hidden outages"]
+    note: "Card = Meters Flagged (a meter counts once across checks) + one meter count per check; July 2026 = 635,904."
     sql: |
       SELECT MAX(data_date) AS data_month,
-             COUNT(DISTINCT meter_no) AS total_flagged_meters,
-             ROUND(SUM(total_block_count_flagged) * 100.0 / SUM(total_block_count), 2) AS pct_slots_flagged,
-             SUM(total_flagged_occurrences) AS flagged_events,
-             SUM(total_block_count_flagged) AS half_hours_flagged
+             COUNT(DISTINCT meter_no) AS meters_flagged,
+             COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'hidden_power_event') AS hidden_power_events,
+             COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'outage_not_recorded') AS outages_not_recorded,
+             COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'unreported_blockload_gap') AS unreported_data_gaps,
+             COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'abnormal_current_flow') AS abnormal_current_flow
       FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
 
-  - q: ["Hidden outage pockets detector-wise", "hidden outage by detector"]
+  - q: ["Hidden outage pockets detector-wise", "hidden outage by detector", "hidden outage check-wise with what each found"]
+    note: "Each check's finding in its own unit (outage records / dead 2h+ stretches / gaps / half-hours) -- never summed across checks."
     sql: |
-      SELECT MAX(data_date) AS data_month, detector, COUNT(DISTINCT meter_no) AS meters,
-             SUM(total_block_count_flagged) AS half_hours_flagged,
-             ROUND(SUM(total_block_count_flagged) * 100.0 / NULLIF(SUM(total_block_count), 0), 2) AS pct_slots_flagged,
-             SUM(total_flagged_occurrences) AS flagged_events, SUM(total_occurrences) AS events_checked
+      SELECT MAX(data_date) AS data_month,
+             CASE detector WHEN 'hidden_power_event' THEN 'Hidden Power Events' WHEN 'outage_not_recorded' THEN 'Outages Not Recorded'
+                           WHEN 'unreported_blockload_gap' THEN 'Unreported Data Gaps' ELSE 'Abnormal Current Flow' END AS check_name,
+             COUNT(DISTINCT meter_no) AS meters,
+             CASE detector WHEN 'abnormal_current_flow' THEN SUM(total_block_count_flagged) ELSE SUM(total_flagged_occurrences) END AS found,
+             CASE detector WHEN 'hidden_power_event' THEN 'outage records with energy flowing' WHEN 'outage_not_recorded' THEN 'dead stretches of 2h+'
+                           WHEN 'unreported_blockload_gap' THEN 'mid-day gaps' ELSE 'half-hours with current but no voltage' END AS found_unit
       FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
       GROUP BY detector ORDER BY meters DESC
 
-  - q: ["Hidden power event", "current flowing during reported outages", "how many meters had power during a reported outage"]
+  - q: ["Hidden power events", "energy recorded during reported outages", "how many meters had power during a reported outage"]
     sql: |
       SELECT MAX(data_date) AS data_month, COUNT(DISTINCT meter_no) AS meters,
-             ROUND(SUM(total_block_count_flagged) * 100.0 / SUM(total_block_count), 2) AS pct_slots_flagged,
-             SUM(total_flagged_occurrences) AS flagged_events, SUM(total_occurrences) AS outages_checked
+             SUM(total_flagged_occurrences) AS outage_records_with_energy, SUM(total_occurrences) AS outage_records_checked
       FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND detector = 'hidden_power_event'
 
-  - q: ["Unreported block-load gap in Kashi", "missing readings during outages in Kashi"]
+  - q: ["Unreported data gaps in Kashi", "unreported block-load gap in Kashi", "readings missing mid-day with no outage reported in Kashi"]
     sql: |
       SELECT MAX(data_date) AS data_month, COUNT(DISTINCT meter_no) AS meters,
-             ROUND(SUM(total_block_count_flagged) * 100.0 / SUM(total_block_count), 2) AS pct_slots_flagged,
-             SUM(total_flagged_occurrences) AS flagged_events
+             SUM(total_flagged_occurrences) AS gaps
       FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND detector = 'unreported_blockload_gap' AND LOWER(cluster) = 'kashi'
 
   - q: ["Which hidden outage detectors flagged feeder meter SC10292807?", "hidden outage details of meter SC10292807"]
     sql: |
       SELECT data_date AS data_month, meter_no, category, detector, days_affected, total_block_count_flagged AS half_hours_flagged,
-             pct_blocks_flagged, total_flagged_occurrences AS flagged_events,
+             pct_blocks_flagged, total_flagged_occurrences AS found,
              first_slot AT TIME ZONE 'Asia/Kolkata' AS first_slot_ist, last_slot AT TIME ZONE 'Asia/Kolkata' AS last_slot_ist
       FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND meter_no = 'SC10292807'
       ORDER BY half_hours_flagged DESC
@@ -6299,3 +6302,9 @@ examples:
       FROM hes_silver.billing
       WHERE meter_no = 'AL0501682' AND data_date IN (DATE '2026-06-01', DATE '2026-07-01')
       GROUP BY meter_no
+
+  - q: ["Outages not recorded in Agra", "meters dead for 2 hours with no outage reported in Agra"]
+    sql: |
+      SELECT MAX(data_date) AS data_month, COUNT(DISTINCT meter_no) AS meters,
+             SUM(total_flagged_occurrences) AS dead_stretches_2h_plus
+      FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND detector = 'outage_not_recorded' AND LOWER(cluster) = 'agra'

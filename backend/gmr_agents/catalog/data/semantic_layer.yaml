@@ -189,7 +189,7 @@ metrics:
     date: data_date = month 1st
   hidden_outage:
     name: Hidden outage meters
-    words: [hidden outage, unreported outage, abnormal current]
+    words: [hidden outage, hidden power event, outage not recorded, unreported data gap, abnormal current]
     table: hes_gold.hidden_outage_summary
     measure: "COUNT(DISTINCT meter_no); by detector GROUP BY detector"
     date: data_date = month 1st

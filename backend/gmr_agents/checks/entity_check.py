@@ -792,6 +792,16 @@ def _card_problems_nov10(question: str, sql_texts: list[str], asked: str | None 
     return problems
 
 
+_GROUP_CLAUSE_RE = re.compile(r"\bgroup\s+by\b((?:(?!\b(?:having|order|limit|union|window|select|from|where)\b)[^;)])*)")
+
+
+def group_by_clauses(low: str) -> list[str]:
+    """The text of each GROUP BY clause (up to its next clause keyword or closing bracket). ROLLUP(...) is read
+    through: its own brackets are opened first."""
+    flat = re.sub(r"\b(rollup|cube|grouping\s+sets)\s*\(", r"\1 ", low)
+    return [m.group(1) for m in _GROUP_CLAUSE_RE.finditer(flat)]
+
+
 def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
     """Technical-card tables (6 Nov 2026 test): answers summed June-August (no month pin) or read August
     (MAX(data_date), 2-3 days of readings) instead of the dashboard's default month."""
@@ -966,8 +976,10 @@ def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
                             "(the card's 'Rose >20 pp')")
         if (re.search(r"\b(?:which|top|most|highest|lowest|worst|best)\b", question, re.I)
                 and re.search(r"\border\s+by\b", low)):
+            # The place must be in a GROUP BY clause itself: 30 Nov 'Which feeders need immediate attention' (a
+            # feeder list) matched GROUP BY month_date in the default-month subquery + 'zone' in the outer SELECT.
             col = next((c for c in ("sub_division", "division", "circle", "zone")
-                        if re.search(rf"\bgroup\s+by\b[^;]*\b{c}\b", low)), None)
+                        if any(re.search(rf"\b{c}\b", g) for g in group_by_clauses(low))), None)
             if col and not re.search(rf"\b{col}\s+is\s+not\s+null", low):
                 problems.append(f"a {col.replace('_', ' ')} ranking must skip the blank area: add {col} IS NOT NULL")
     return problems
@@ -1779,8 +1791,10 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
         if year not in sql:
             problems.append(f"the question names the year {year} but the SQL has no {year} date")
 
+    # 'top 10 percentile / percent / %' is a share cut, not 10 rows (30 Nov: the LIMIT 10 demand sent back the
+    # repair that had dropped the Unmapped circle, and the answer fell back to the first SQL).
     top = re.search(r"\b(?:top|best|worst|first|bottom|lowest|highest|oldest|newest|latest)\s+"
-                    r"(\d{1,3}|three|five|ten|fifteen|twenty)\b",
+                    r"(\d{1,3}|three|five|ten|fifteen|twenty)\b(?!\s*(?:%|percent|per\s+cent|percentile|pct)\b|\s*%)",
                     question.lower())
     if top:
         n = _NUM_WORDS.get(top.group(1)) or int(top.group(1))

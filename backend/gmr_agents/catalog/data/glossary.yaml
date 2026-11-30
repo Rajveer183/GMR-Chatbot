@@ -918,6 +918,35 @@ terms:
     source: gmr+standard
     domain: mdm
     related: [saidi_saifi]
+  hidden_outage_pockets:
+    kind: concept
+    term: "Hidden outage pockets"
+    aliases: [hidden outage, hidden outages, hidden outage pocket, hidden outage pockets]
+    definition: >-
+      Meters whose own half-hour readings and the reported outages disagree, found by four checks: Hidden Power Events,
+      Outages Not Recorded, Unreported Data Gaps and Abnormal Current Flow. A meter counts for a check only with 2 or
+      more flagged half-hours in the month, and once in Meters Flagged even if several checks flagged it. These are not
+      outage counts or SAIDI / SAIFI.
+    source: gmr
+    domain: mdm
+    ask: hidden outage pockets
+    related: [hidden_outage_checks, saidi_saifi]
+  hidden_outage_checks:
+    kind: metric
+    term: "Hidden outage checks"
+    aliases: [hidden power event, hidden power events, outage not recorded, outages not recorded, unreported data gap,
+              unreported data gaps, unreported block load gap, unreported blockload gap, abnormal current flow]
+    definition: >-
+      Hidden Power Events = a half-hour entirely inside a reported outage that still recorded energy (supply was really
+      on, or came back earlier than the record says). Outages Not Recorded = the meter went dead (no voltage, current or
+      energy) for 2 hours or more with no outage reported, at least twice in the month. Unreported Data Gaps = readings
+      missing in the middle of a day with no outage reported for that time (a possible communication failure or
+      unreported outage). Abnormal Current Flow = one phase shows no voltage while the same phase still carries current
+      (a metering fault or back-feed). The outage-based checks look only at days the outage report covers.
+    source: gmr
+    domain: mdm
+    ask: hidden outage pockets detector-wise
+    related: [hidden_outage_pockets]
   feeder_loss:
     kind: metric
     term: "Feeder loss % / LT loss %"

@@ -65,6 +65,23 @@ def test_blank_area_needs_ranking_words():
     assert A.blank_area_ranking("% out of band by zone", sql) == sql
 
 
+def test_blank_area_rule_ignores_group_by_in_a_subquery():
+    # 30 Nov live: a feeder list (no GROUP BY zone) was flagged as a zone ranking
+    sql = ("SELECT feeder_code, zone, loss_pct FROM hes_gold.feeder_loss WHERE data_date = (SELECT MAX(month_date) "
+           "FROM (SELECT month_date FROM hes_gold.dt_load_profile GROUP BY month_date HAVING COUNT(*) >= 10) c) "
+           "ORDER BY loss_pct DESC LIMIT 10")
+    assert not [p for p in E._technical_problems("Which feeders need immediate attention and why?", [sql])
+                if "blank area" in p]
+    assert A.blank_area_ranking("Which feeders need immediate attention and why?", sql) == sql
+
+
+def test_top_percentile_is_not_a_row_limit():
+    sql = "SELECT circle, n FROM t WHERE pr >= 0.9 ORDER BY n DESC LIMIT 200"
+    assert not [p for p in E.check("Which circles are in the top 10 percentile for open complaints?", [sql])
+                if "LIMIT" in p]
+    assert [p for p in E.check("Which are the top 10 circles for open complaints?", [sql]) if "LIMIT 10" in p]
+
+
 # -- UNION leg without the column -----------------------------------------------------------------------------
 
 def test_union_leg_gets_typed_null():

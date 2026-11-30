@@ -554,7 +554,9 @@ _TECHNICAL_RES = (
         r"\bhidden (?:outage|power)|\boutages? (?:not|never) (?:recorded|logged|reported)|\b(?:unrecorded|unlogged|unreported) (?:outage|power cut)"
         r"|\b(?:outages?|power cuts?)\b[^?]*\bnobody (?:logged|recorded|reported)|\bblock[- ]?load gap|\babnormal current"
         r"|\bcurrent (?:flow\w* )?(?:during|in(?:side)?) (?:a |the )?(?:reported )?outage|\bpower during (?:a |the )?(?:reported )?outage"
-        r"|\bcurrent without voltage|\bmissing readings? (?:during|in(?:side)?) (?:an? |the )?outage", re.I)),
+        r"|\bcurrent without voltage|\bmissing readings? (?:during|in(?:side)?) (?:an? |the )?outage"
+        # Card names since 26 Nov 2026 (dashboard): 'Unreported Data Gaps', energy during a reported outage.
+        r"|\bunreported data gaps?\b|\benergy (?:recorded |flowing )?(?:during|in(?:side)?) (?:a |the )?reported outage", re.I)),
     ("mdm_reverse_flow", re.compile(
         r"\breverse (?:flow|energy|power)|\bnet[- ]?meter\w*\b[^?]*\bexport|\bexport\w*\b[^?]*\bnet[- ]?meter|\bnon[- ]net\b"
         r"|\bkwh export|\bexport(?:ing|ed)? (?:energy|power|kwh|units)\b", re.I)),

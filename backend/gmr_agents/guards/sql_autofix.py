@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 
-from gmr_agents.checks.entity_check import _PF_CARD_WORDS_RE, _PF_THRESHOLD_RE, _TECHNICAL_TABLES
+from gmr_agents.checks.entity_check import _PF_CARD_WORDS_RE, _PF_THRESHOLD_RE, _TECHNICAL_TABLES, group_by_clauses
 
 _RANKING_RE = re.compile(r"\b(?:which|top|most|highest|lowest|worst|best)\b", re.I)
 _PLACE_COLUMNS = ("sub_division", "division", "circle", "zone")
@@ -71,7 +71,7 @@ def blank_area_ranking(question: str, sql: str) -> str:
         return sql
     if not _RANKING_RE.search(question) or not re.search(r"\border\s+by\b", low):
         return sql
-    col = next((c for c in _PLACE_COLUMNS if re.search(rf"\bgroup\s+by\b[^;]*\b{c}\b", low)), None)
+    col = next((c for c in _PLACE_COLUMNS if any(re.search(rf"\b{c}\b", g) for g in group_by_clauses(low))), None)
     if not col or re.search(rf"\b{col}\s+is\s+not\s+null", low):
         return sql
     masked = _mask(sql)
