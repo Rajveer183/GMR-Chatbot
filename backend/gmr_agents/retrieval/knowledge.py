@@ -22,6 +22,7 @@ near-exact matching.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -191,20 +192,44 @@ def past_questions_from_log(lines: list[str], rejected: set[str]) -> dict[str, d
     answered with SQL and rows (refusals, errors, empty results and rejected answers left out).
     A question asked again keeps its first position and its latest answer."""
     seen: dict[str, dict] = {}
+    memo: dict[str, tuple | None] = {}
     for line in lines:
-        try:
-            r = json.loads(line)
-        except ValueError:
+        # A log line never changes once written: its parsed fields are reused from the previous call
+        # (the same ~3,000 lines were json-parsed again each time the 'questions' items expired).
+        rec = memo.get(line, _UNSEEN)
+        if rec is _UNSEEN:
+            rec = _LOG_LINE_MEMO.get(line, _UNSEEN)
+            if rec is _UNSEEN:
+                rec = _parse_log_line(line)
+            memo[line] = rec
+        if rec is None or rec[3] in rejected:
             continue
-        q = str(r.get("question") or "").strip()
-        if not q or r.get("refused") or r.get("error") or not r.get("sql") or not r.get("rows"):
-            continue
-        if str(r.get("trace_id")) in rejected:
-            continue
-        seen[_question_key(q)] = {"question": q, "resolved": r.get("resolved_question") or "",
-                                  "sql": r["sql"], "extra": r.get("extra_sql") or [],
-                                  "trace_id": str(r.get("trace_id") or ""), "at": r.get("at") or ""}
+        q, resolved, sql, trace_raw, extra, trace_id, at = rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], rec[6]
+        seen[_question_key(q)] = {"question": q, "resolved": resolved, "sql": sql,
+                                  "extra": list(extra) if isinstance(extra, list) else extra,
+                                  "trace_id": trace_id, "at": at}
+    _LOG_LINE_MEMO.clear()
+    _LOG_LINE_MEMO.update(memo)
     return seen
+
+
+_LOG_LINE_MEMO: dict[str, tuple | None] = {}
+_UNSEEN = object()
+
+
+def _parse_log_line(line: str) -> tuple | None:
+    """(question, resolved, sql, str(trace_id) for the rejected check, extra_sql, trace_id, at) of a log line
+    that answered with SQL and rows; None for refusals, errors, empty results and unreadable lines."""
+    try:
+        r = json.loads(line)
+    except ValueError:
+        return None
+    q = str(r.get("question") or "").strip()
+    if not q or r.get("refused") or r.get("error") or not r.get("sql") or not r.get("rows"):
+        return None
+    extra = r.get("extra_sql") or []
+    return (q, r.get("resolved_question") or "", r["sql"], str(r.get("trace_id")), extra,
+            str(r.get("trace_id") or ""), r.get("at") or "")
 
 
 def _shipped_past_questions() -> list[dict]:
@@ -225,14 +250,63 @@ def _shipped_past_questions() -> list[dict]:
     return _SHIPPED["items"]
 
 
+def _tail_lines(path: str, n: int) -> list[str]:
+    """open(path).readlines()[-n:] without reading the whole file: questions.jsonl is ~50 MB and this
+    runs on the question path each time the 'questions' index items expire (RETRIEVAL_ITEMS_TTL).
+    Reads 1 MB blocks from the end until n+1 line breaks are in hand, cuts just after the first one
+    (a line boundary, so also a UTF-8 character boundary) and splits the rest exactly as text-mode
+    readlines() would (universal newlines). The result is a suffix of the file's lines at least n long,
+    so its last n lines are the same."""
+    if n <= 0:
+        with open(path, encoding="utf-8") as fh:
+            return fh.readlines()[-n:]
+    with open(path, "rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        pos = fh.tell()
+        blocks: list[bytes] = []
+        breaks = 0
+        while pos > 0 and breaks <= n:
+            step = min(1 << 20, pos)
+            pos -= step
+            fh.seek(pos)
+            block = fh.read(step)
+            breaks += block.count(b"\n")
+            blocks.append(block)
+    buf = b"".join(reversed(blocks))
+    if pos > 0:
+        buf = buf[buf.index(b"\n") + 1:]
+    return io.TextIOWrapper(io.BytesIO(buf), encoding="utf-8").readlines()[-n:]
+
+
+_BANK: dict = {"stamp": None, "questions": []}
+
+
+def _bank_questions(path: str) -> list[str]:
+    """The question bank's wordings (sections -> [{q}]), in file order; the YAML is parsed again only when
+    the file changes (it was re-parsed, ~0.3 s, every time the 'questions' index items expired)."""
+    import yaml
+
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    stamp = (path, st.st_mtime_ns, st.st_size)
+    if _BANK["stamp"] != stamp:
+        try:
+            sections = (yaml.safe_load(open(path, encoding="utf-8")) or {}).get("sections") or {}
+        except OSError:
+            sections = {}
+        questions = [str(item.get("q") or "").strip() for group in sections.values() for item in group or []]
+        _BANK.update(stamp=stamp, questions=questions)
+    return _BANK["questions"]
+
+
 def question_items() -> list[tuple[str, list[str]]]:
     """Every question the chatbot has answered with SQL: the shipped set
     (catalog/data/past_questions.json) and this server's own log (outputs/logs/questions.jsonl,
     newest PAST_QUESTIONS_MAX; refusals, errors and empty results left out; its newer answer
     wins), plus the question bank (PREWARM_QUESTIONS_FILE) -- each with its asked and resolved
     wording. The SQL that answered it is kept in _PAST_SQL for past_questions_for()."""
-    import yaml
-
     seen: dict[str, dict] = {}
     rejected = rejected_trace_ids()
     for item in _shipped_past_questions():
@@ -243,24 +317,17 @@ def question_items() -> list[tuple[str, list[str]]]:
                                   "sql": item["sql"], "extra": item.get("extra") or []}
     path = os.path.join(config.LOG_DIR, "questions.jsonl")
     try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.readlines()[-config.PAST_QUESTIONS_MAX:]
+        lines = _tail_lines(path, config.PAST_QUESTIONS_MAX)
     except OSError:
         lines = []
     for key, v in past_questions_from_log(lines, rejected).items():
         seen[key] = {"question": v["question"], "resolved": v["resolved"], "sql": v["sql"], "extra": v["extra"]}
     bank = config.PREWARM_QUESTIONS_FILE
     bank = bank if os.path.isabs(bank) else os.path.join(config.PROJECT_ROOT, bank)
-    try:
-        sections = (yaml.safe_load(open(bank, encoding="utf-8")) or {}).get("sections") or {}
-    except OSError:
-        sections = {}
-    for group in sections.values():
-        for item in group or []:
-            q = str(item.get("q") or "").strip()
-            key = _question_key(q)
-            if q and key not in seen:
-                seen[key] = {"question": q, "resolved": "", "sql": None, "extra": []}
+    for q in _bank_questions(bank):
+        key = _question_key(q)
+        if q and key not in seen:
+            seen[key] = {"question": q, "resolved": "", "sql": None, "extra": []}
     _PAST_SQL.clear()
     _PAST_SQL.update(seen)
     return [(key, [v["question"]] + ([v["resolved"]] if v["resolved"] and v["resolved"] != v["question"] else []))
@@ -428,10 +495,13 @@ def past_questions_for(question: str, k: int, tables: list[str] | None = None) -
         past = _PAST_SQL.get(key)
         if not past or not past.get("sql") or score < config.PAST_QUESTIONS_MIN_SCORE:
             continue
-        if _norm_sql(past["sql"]) in verified or not _passes_guard(past["sql"]):
+        if _norm_sql(past["sql"]) in verified:
             continue
         used = {t.lower() for t in _TABLE_REF.findall(past["sql"])}
         if wanted and not (used and used <= wanted):
+            continue
+        # The safety re-check (a full parse + column resolution) last: only SQL that passed the cheap filters.
+        if not _passes_guard(past["sql"]):
             continue
         out.append({**past, "score": round(score, 3)})
         if len(out) >= k:

@@ -122,17 +122,33 @@ class BM25:
         self.tf = [Counter(d) for d in docs]
         self.norm = [self.k1 * (1 - self.b + self.b * len(d) / max(self.avgdl, 1e-9)) for d in docs]
 
+    def _postings(self) -> dict[str, list[tuple[int, int]]]:
+        """term -> [(doc index, term frequency)], built on first use (from self.tf, in doc order)."""
+        postings = getattr(self, "_post", None)
+        if postings is None:
+            postings = {}
+            for i, tf in enumerate(self.tf):
+                for t, f in tf.items():
+                    postings.setdefault(t, []).append((i, f))
+            self._post = postings
+        return postings
+
     def scores(self, query: list[str]) -> np.ndarray:
+        # Only the documents holding a query term are touched (was: every document x every term). Each
+        # document's score adds the same per-term values in the same query order, starting from 0.0, so the
+        # floats are bit-identical to the full scan.
         out = np.zeros(self.n)
         q = [t for t in query if t in self.idf]
         if not q:
             return out
-        for i, tf in enumerate(self.tf):
-            s = 0.0
-            for t in q:
-                f = tf.get(t)
-                if f:
-                    s += self.idf[t] * f * (self.k1 + 1) / (f + self.norm[i])
+        postings = self._postings()
+        acc: dict[int, float] = {}
+        k1p = self.k1 + 1
+        for t in q:
+            idf = self.idf[t]
+            for i, f in postings.get(t, ()):
+                acc[i] = acc.get(i, 0.0) + idf * f * k1p / (f + self.norm[i])
+        for i, s in acc.items():
             out[i] = s
         return out
 
@@ -289,11 +305,24 @@ def _build(name: str, texts: list[str], owners: list[str], key: str) -> dict:
     return idx
 
 
+_KEYS: dict[int, tuple[list, str, str]] = {}
+
+
 def _key(items: list[tuple[str, list[str]]]) -> str:
-    """Content hash of an index source (every text + its owner + the embedding model)."""
+    """Content hash of an index source (every text + its owner + the embedding model).
+    knowledge.items() hands out the same (never mutated) list until its TTL rebuilds it, and every search
+    hashed it twice: the hash is remembered per list object (the list itself is held, so its id cannot be
+    reused by a new list while the entry lives)."""
+    hit = _KEYS.get(id(items))
+    if hit is not None and hit[0] is items and hit[1] == config.RETRIEVAL_EMBED_MODEL:
+        return hit[2]
     texts = [t for _id, ts in items for t in ts]
     owners = [_id for _id, ts in items for _t in ts]
-    return hashlib.sha1(json.dumps([texts, owners, config.RETRIEVAL_EMBED_MODEL]).encode("utf-8")).hexdigest()
+    key = hashlib.sha1(json.dumps([texts, owners, config.RETRIEVAL_EMBED_MODEL]).encode("utf-8")).hexdigest()
+    if len(_KEYS) >= 32:
+        _KEYS.clear()
+    _KEYS[id(items)] = (items, config.RETRIEVAL_EMBED_MODEL, key)
+    return key
 
 
 def _index(name: str, items: list[tuple[str, list[str]]], wait: bool = False) -> dict:

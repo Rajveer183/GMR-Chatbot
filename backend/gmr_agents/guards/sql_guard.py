@@ -18,6 +18,7 @@ import re
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
+from sqlglot.schema import MappingSchema
 
 from gmr_agents.catalog.catalog import AthenaCatalog
 from gmr_agents.execution.dialect import DIALECT, has_aggregate
@@ -161,6 +162,24 @@ def _check_cross_join_fanout(root: exp.Expression) -> str | None:
                     f"other groups' numbers. Join them ON their shared key (e.g. USING (category)), or compute "
                     f"everything in one SELECT with GROUP BY.")
     return None
+
+
+_MAPPING_SCHEMAS: dict[tuple, MappingSchema] = {}
+
+
+def _mapping_schema(schema: dict[str, dict[str, str]], dialect) -> MappingSchema:
+    """The sqlglot schema qualify() resolves columns against, built once per catalog content + dialect.
+    Building it normalises every table and column of the catalog (~15 ms per safety check, run 2-3 times
+    per question plus once per past-question hint); qualify() only reads it. Keyed on the full content
+    (table order included), so a refreshed catalog gets a new one -- same object qualify() would have built."""
+    key = (str(dialect), tuple((name, tuple(cols.items())) for name, cols in schema.items()))
+    cached = _MAPPING_SCHEMAS.get(key)
+    if cached is None:
+        cached = MappingSchema(schema, dialect=dialect)
+        if len(_MAPPING_SCHEMAS) >= 8:  # wfm / mdm / all x two dialects; a catalog refresh replaces entries
+            _MAPPING_SCHEMAS.clear()
+        _MAPPING_SCHEMAS[key] = cached
+    return cached
 
 
 def _column_hint(error: str, referenced: set[str], schema: dict[str, dict[str, str]]) -> str:
@@ -835,7 +854,7 @@ def check_sql_safety(sql: str, catalog: AthenaCatalog) -> dict:
     if partitions:
         return _fail("A <table>$partitions metadata table must be queried on its own (no join with data tables).")
     try:
-        qualify(root.copy(), schema=schema, dialect=dialect)
+        qualify(root.copy(), schema=_mapping_schema(schema, dialect), dialect=dialect)
     except Exception as exc:
         return _fail(f"Unknown or ambiguous column reference: {exc}{_column_hint(str(exc), referenced, schema)}")
     cumulative_reason = (_check_cumulative_sums(root, cte_names) or _check_cross_join_fanout(root)
