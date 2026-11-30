@@ -809,6 +809,11 @@ def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
     month_wise = re.search(r"\b(month[- ]?wise|monthly(?! peak)|trend|each month|every month|by month|over (?:the )?months|"
                            r"predict\w*|forecast\w*|project(?:ed|ion)|next month|will be|likely|"
                            r"june to|from june|month[- ]on[- ]month|compare(?:d)? (?:june|july|august))\b", question, re.I)
+    # 'low PF for 3 or more months' / 'over several months' spans months by design (per meter, see the 'for N+ months'
+    # rule in check()): pinning one month would contradict it (19 Nov audit). Gates only the pin rule below.
+    persistence = re.search(r"\b(?:for|over|across)\s+(?:\d+|two|three|four|five|six|several|multiple|many)\s*"
+                            r"(?:\+|or more)?\s+(?:consecutive\s+)?months?\b|\b(?:\d+|two|three|four|five|six)\s*"
+                            r"(?:\+|or more)?\s*consecutive\s+months?\b|\b\d+\s*\+\s*months?\b", question, re.I)
     for s in sql_texts:
         low = (s or "").lower()
         used = [t for t in _TECHNICAL_TABLES if re.search(rf"\bhes_gold\.{t}\b", low)]
@@ -821,7 +826,7 @@ def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
                             "'2026-08-01' GROUP BY data_date (label August partial) -- the 10-day rule only picks the "
                             "default month, it never drops months from a series")
         # reliability_improvement_trends: July holds two comparisons (months on 07-01, halves on 07-16) -> a range.
-        if not month_wise and not re.search(r"\b(?:data_date|month_date)\s*(?:=|between\b|in\s*\()", low) \
+        if not month_wise and not persistence and not re.search(r"\b(?:data_date|month_date)\s*(?:=|between\b|in\s*\()", low) \
                 and not re.search(r"\bmeter_no\s*=\s*'", low) \
                 and not (used == ["reliability_improvement_trends"] and re.search(r"\bdata_date\s*>=", low)):
             problems.append("these tables hold one row per meter per MONTH: pin one month -- data_date (month_date on "
@@ -1796,6 +1801,11 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     top = re.search(r"\b(?:top|best|worst|first|bottom|lowest|highest|oldest|newest|latest)\s+"
                     r"(\d{1,3}|three|five|ten|fifteen|twenty)\b(?!\s*(?:%|percent|per\s+cent|percentile|pct)\b|\s*%)",
                     question.lower())
+    # 'first 12 hours (midnight to noon)' is a time window, not 12 rows (25 Nov audit) -- after 'first' only:
+    # 'top 5 days' still asks for 5 items.
+    if top and top.group(0).startswith("first") \
+            and re.match(r"\s+(?:hours?|hrs?|minutes?|mins?|days?|weeks?|months?|years?)\b", question.lower()[top.end():]):
+        top = None
     if top:
         n = _NUM_WORDS.get(top.group(1)) or int(top.group(1))
         # A ROLLUP Total sorted first takes a slot: LIMIT n + 1 = Total + the n asked for (planner._total_first_limit).

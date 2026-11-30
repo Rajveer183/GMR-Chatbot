@@ -19,6 +19,13 @@ Every call respects the question's deadline (question_scope()).
 Logging. Every attempt is appended to outputs/logs/llm_calls.jsonl (trace id,
 task, model, tokens, latency, status, error) and collected on the current
 question scope so the per-question record can show which models answered.
+Each record also says where it sits in its logical call: `attempt` / `round`,
+`skipped` (models passed over BEFORE sending since the previous attempt, with
+kind + reason -- cooldown, token_bucket, tpm_limit, rate_window, budget ...),
+`failover_from` (the previous sent attempt's model:status), `started_at` (wall
+clock the request went out), `queued_ms` (admission wait before it went out) and,
+for streamed calls, `ttft_ms` (first text from the provider). Skips are not rows of
+their own, so attempt counts and failure rates read from the log are unchanged.
 """
 
 from __future__ import annotations
@@ -147,15 +154,26 @@ def _repair_json(text: str) -> str:
     return "".join(out)
 
 
+# Which parse path the last extract_json() needed (monitoring only, llm_calls.jsonl `json_fix`):
+# None = strict JSON; else trailing_comma / repaired (_repair_json) / list_unwrapped /
+# embedded (one object inside prose) / truncation_salvaged. Never changes what is returned.
+_JSON_FIX: ContextVar[str | None] = ContextVar("llm_json_fix", default=None)
+_LOADS_HOW: ContextVar[str | None] = ContextVar("llm_loads_how", default=None)
+
+
 def _loads(candidate: str) -> Any | None:
-    for attempt in (candidate, _TRAILING_COMMA_RE.sub(r"\1", candidate)):
+    for how, attempt in ((None, candidate), ("trailing_comma", _TRAILING_COMMA_RE.sub(r"\1", candidate))):
         try:
-            return json.loads(attempt)
+            data = json.loads(attempt)
+            _LOADS_HOW.set(how)
+            return data
         except json.JSONDecodeError:
             continue
     # Only when strict parsing failed: every reply that parses today is read exactly as before.
     try:
-        return json.loads(_TRAILING_COMMA_RE.sub(r"\1", _repair_json(candidate)))
+        data = json.loads(_TRAILING_COMMA_RE.sub(r"\1", _repair_json(candidate)))
+        _LOADS_HOW.set("repaired")
+        return data
     except (json.JSONDecodeError, re.error):
         return None
 
@@ -165,6 +183,7 @@ def extract_json(text: str | None, required: tuple[str, ...] | None = None) -> A
     <think> blocks, surrounding prose, trailing commas and text after the object.
     With `required`, a reply truncated mid-object is rescued by keeping its complete
     members -- accepted only if every required field is among them."""
+    _JSON_FIX.set(None)
     if not text:
         return None
     candidate = _THINK_RE.sub("", text).strip()
@@ -173,19 +192,25 @@ def extract_json(text: str | None, required: tuple[str, ...] | None = None) -> A
         candidate = fenced.group(1).strip()
     data = _loads(candidate)
     if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+        _JSON_FIX.set("list_unwrapped")
         return data[0]  # '[{...}]' -- the object wrapped in a list (Gemini lite triage, seen Nov)
     if data is not None:
+        _JSON_FIX.set(_LOADS_HOW.get())
         return data
     start = candidate.find("{")
     if start == -1:
         return None
     end, last_member_end = _scan_object(candidate, start)
     if end is not None:  # one balanced object followed / preceded by prose
-        return _loads(candidate[start: end + 1])
+        data = _loads(candidate[start: end + 1])
+        if data is not None:
+            _JSON_FIX.set("embedded" if _LOADS_HOW.get() is None else f"embedded+{_LOADS_HOW.get()}")
+        return data
     if required and last_member_end is not None:
         salvaged = _loads(candidate[start:last_member_end] + "}")
         if isinstance(salvaged, dict) and all(str(salvaged.get(k) or "").strip() for k in required):
             log.info("llm: truncated reply rescued (%d complete fields)", len(salvaged))
+            _JSON_FIX.set("truncation_salvaged")
             return salvaged
     return None
 
@@ -393,7 +418,51 @@ class LLMResult:
 
 
 class _Skip(Exception):
-    """This model can't serve the request now -- try the next one."""
+    """This model can't serve the request now -- try the next one. `kind` is set when the
+    model was skipped BEFORE anything was sent (cooldown, bucket, budget ...): such skips cost
+    no request and have no llm_calls record of their own -- they are listed on the next
+    attempt's record (`skipped`). kind None = the request was sent and failed (it was recorded)."""
+
+    def __init__(self, message: str = "", kind: str | None = None):
+        super().__init__(message)
+        self.kind = kind
+
+
+# Per-attempt observability (llm_calls.jsonl only; no prompt or reply text): set by chat_json /
+# chat_json_stream around each _try_model, filled in by _try_model and read by _record.
+_ATTEMPT: ContextVar[dict | None] = ContextVar("llm_attempt", default=None)
+
+
+def _wall_ms(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d}"
+
+
+class _Failover:
+    """What happened on the way to each sent attempt of one logical call: the models skipped
+    before sending since the previous attempt (with why), the previous sent attempt's outcome,
+    and the attempt / round number. Each skip is listed once, on the attempt that followed it."""
+
+    def __init__(self) -> None:
+        self.attempt = 0
+        self.pending: list[dict] = []
+        self.last: str | None = None
+
+    def begin(self, round_: int):
+        return _ATTEMPT.set({"attempt": self.attempt + 1, "round": round_ + 1, "skipped": self.pending,
+                             "failover_from": self.last})
+
+    def end(self, token, provider: str, model: str, why: Exception | None) -> None:
+        att = _ATTEMPT.get() or {}
+        _ATTEMPT.reset(token)
+        if isinstance(why, _Skip) and why.kind:
+            self.pending = [*self.pending, {"provider": provider, "model": model, "kind": why.kind, "reason": str(why)[:120]}]
+            return
+        if "status" in att:       # the request was sent (and recorded)
+            self.attempt += 1
+            self.pending = []
+            self.last = f"{model}:{att['status']}"
+        elif why is not None:     # failed without a record (unexpected error)
+            self.pending = [*self.pending, {"provider": provider, "model": model, "kind": "error", "reason": str(why)[:120]}]
 
 
 def decoding(task: str) -> tuple[float, float, int]:
@@ -468,7 +537,8 @@ def estimate_cost(provider: str, model: str, prompt_tokens: int, completion_toke
 
 def _record(task: str, provider: str, model: str, status: str, ms: float, *, prompt_tokens=None,
             completion_tokens=None, error: str | None = None, cached_tokens: int | None = None,
-            reply: str | None = None, finish: str | None = None, usage: dict | None = None) -> None:
+            reply: str | None = None, finish: str | None = None, usage: dict | None = None,
+            json_fix: str | None = None) -> None:
     scope = _SCOPE.get()
     rec = {
         "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "trace_id": scope.trace_id if scope else None,
@@ -476,6 +546,18 @@ def _record(task: str, provider: str, model: str, status: str, ms: float, *, pro
         "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "cached_tokens": cached_tokens,
         "decoding": _DECODING.get(),
     }
+    att = _ATTEMPT.get()
+    if att is not None:
+        att["status"] = status
+        # attempt n of this logical call; queued_ms = admission wait before the request went out
+        # (rate-limit slot, Groq bucket refill); ttft_ms = first streamed text (streaming only).
+        rec.update({k: att[k] for k in ("attempt", "round", "started_at", "queued_ms", "ttft_ms") if att.get(k) is not None})
+        if att.get("skipped"):
+            rec["skipped"] = att["skipped"]
+        if att.get("failover_from"):
+            rec["failover_from"] = att["failover_from"]
+    if json_fix:
+        rec["json_fix"] = json_fix  # an accepted reply that was not strict JSON (how it was read)
     if error:
         rec["error"] = error[:300]
     if reply is not None:
@@ -502,9 +584,10 @@ def _record(task: str, provider: str, model: str, status: str, ms: float, *, pro
 
 def _try_model(task: str, provider: str, model: str, system: str, prompt: str, max_tokens: int,
                temperature: float, effort: str, top_p: float = 1.0, top_k: int = 0) -> LLMResult:
+    t_admit = time.perf_counter()
     st, timeout, max_tokens = _admit(provider, model, system, prompt, max_tokens)
     payload = _payload(provider, model, system, prompt, max_tokens, temperature, effort, top_p, top_k)
-    t0 = time.perf_counter()
+    t0 = _mark_sent(t_admit)
     try:
         status, resp = _send(provider, model, payload, timeout)
     except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
@@ -526,10 +609,21 @@ def _try_model(task: str, provider: str, model: str, system: str, prompt: str, m
                     reply=content or "", finish=choices[0].get("finish_reason") if choices else None, usage=usage)
             raise _Skip("unparseable reply")
         _record(task, provider, model, "ok", ms, prompt_tokens=usage.get("prompt_tokens"),
-                completion_tokens=usage.get("completion_tokens"), cached_tokens=_cached_tokens(usage))
+                completion_tokens=usage.get("completion_tokens"), cached_tokens=_cached_tokens(usage),
+                json_fix=_JSON_FIX.get())
         tokens.learn(provider, tokens.count(system) + tokens.count(prompt), usage.get("prompt_tokens"))
         return LLMResult(data, model, provider, usage.get("prompt_tokens"), usage.get("completion_tokens"), ms)
     _fail_status(task, provider, model, st, status, resp, ms, system, prompt, max_tokens)
+
+
+def _mark_sent(t_admit: float) -> float:
+    """The request is about to go out: note when (wall clock) and how long admission held it."""
+    t0 = time.perf_counter()
+    att = _ATTEMPT.get()
+    if att is not None:
+        att["started_at"] = _wall_ms(time.time())
+        att["queued_ms"] = round((t0 - t_admit) * 1000, 1)
+    return t0
 
 
 def _timed_out(model: str, st: _ModelState) -> None:
@@ -587,7 +681,7 @@ def _fail_status(task, provider, model, st, status, resp, ms, system, prompt, ma
             failed = None
         data = extract_json(failed)
         if isinstance(data, dict):
-            _record(task, provider, model, "ok_recovered", ms)
+            _record(task, provider, model, "ok_recovered", ms, json_fix=_JSON_FIX.get() or "groq_failed_generation")
             return LLMResult(data, model, provider, None, None, ms)
         _record(task, provider, model, "bad_json", ms, error=text, reply=failed or "")
         raise _Skip("invalid JSON")
@@ -614,14 +708,14 @@ def _admit(provider: str, model: str, system: str, prompt: str, max_tokens: int)
     st = _state(_key(provider, model))
     left = remaining_seconds()
     if left is not None and left < _MIN_CALL_SECONDS:
-        raise _Skip("question time budget spent")
+        raise _Skip("question time budget spent", kind="budget")
     if st.cooldown_until > now:
-        raise _Skip(f"cooling down {st.cooldown_until - now:.1f}s")
+        raise _Skip(f"cooling down {st.cooldown_until - now:.1f}s", kind="cooldown")
     # Hard context cap per call: never send more than MAX_CONTEXT_TOKENS (well under every
     # configured model's window); callers budget their prompts far below it.
     if estimate_tokens(system, provider) + estimate_tokens(prompt, provider) + max_tokens > config.MAX_CONTEXT_TOKENS:
         log.error("LLM %s: prompt over MAX_CONTEXT_TOKENS (%d) -- not sent", model, config.MAX_CONTEXT_TOKENS)
-        raise _Skip("CONTEXT_LIMIT_EXCEEDED")
+        raise _Skip("CONTEXT_LIMIT_EXCEEDED", kind="context_limit")
     scope = _SCOPE.get()
     if scope is not None:
         # Per-question usage caps: a runaway loop cannot keep spending calls / tokens.
@@ -630,28 +724,28 @@ def _admit(provider: str, model: str, system: str, prompt: str, max_tokens: int)
         used = sum((c.get("prompt_tokens") or 0) + (c.get("completion_tokens") or 0) for c in scope.calls)
         if config.QUESTION_MAX_LLM_CALLS and len(attempts) >= config.QUESTION_MAX_LLM_CALLS:
             scope.limit_hit = f"COST_LIMIT_EXCEEDED: {len(attempts)} LLM calls this question"
-            raise _Skip(scope.limit_hit)
+            raise _Skip(scope.limit_hit, kind="cost_limit")
         if config.QUESTION_MAX_TOKENS and used + estimate_tokens(system, provider) + estimate_tokens(prompt, provider) > config.QUESTION_MAX_TOKENS:
             scope.limit_hit = f"COST_LIMIT_EXCEEDED: ~{used} tokens used this question"
-            raise _Skip(scope.limit_hit)
+            raise _Skip(scope.limit_hit, kind="cost_limit")
         spent = sum(c.get("cost_usd") or 0 for c in scope.calls)
         next_cost = estimate_cost(provider, model, estimate_tokens(system, provider) + estimate_tokens(prompt, provider), max_tokens)
         if config.QUESTION_MAX_COST_USD and spent + next_cost > config.QUESTION_MAX_COST_USD:
             scope.limit_hit = f"COST_LIMIT_EXCEEDED: ~${spent:.4f} spent this question"
-            raise _Skip(scope.limit_hit)
+            raise _Skip(scope.limit_hit, kind="cost_limit")
 
     if provider == "groq":
         # Groq counts prompt + max_tokens against the minute bucket when admitting a request.
         need = estimate_tokens(system, provider) + estimate_tokens(prompt, provider) + max_tokens
         if need > st.limit_tokens or (st.too_large_tokens and need >= st.too_large_tokens):
-            raise _Skip(f"request ~{need} tokens exceeds the {st.limit_tokens}/min limit")
+            raise _Skip(f"request ~{need} tokens exceeds the {st.limit_tokens}/min limit", kind="tpm_limit")
         avail = st.available_tokens(now)
         if avail < need:
             wait = st.tokens_reset_at - now
             if wait <= _MAX_REFILL_WAIT and (left is None or left - wait > _MIN_CALL_SECONDS + 2):
                 time.sleep(max(0.0, wait) + 0.1)
             else:
-                raise _Skip(f"bucket has ~{avail} of ~{need} tokens (refills in {wait:.1f}s)")
+                raise _Skip(f"bucket has ~{avail} of ~{need} tokens (refills in {wait:.1f}s)", kind="token_bucket")
         timeout = config.GROQ_CALL_TIMEOUT
     elif provider != "nvidia":
         timeout = config.EXTRA_PROVIDER_TIMEOUT
@@ -670,7 +764,7 @@ def _admit(provider: str, model: str, system: str, prompt: str, max_tokens: int)
     try:
         _RESERVATION.set(LIMITER.acquire(provider, model, est, max_wait))
     except rate_limiter.RateLimitTimeout as exc:
-        raise _Skip(str(exc))
+        raise _Skip(str(exc), kind="rate_window")
     left = remaining_seconds()
     if left is not None:
         timeout = min(timeout, left)
@@ -709,18 +803,24 @@ def chat_json(task: str, prompt: str, *, system: str, models: list[tuple[str, st
                        "triage": config.LLM_MODELS_TRIAGE, "explain": config.LLM_MODELS_EXPLAIN,
                        }.get(task, config.LLM_MODELS_ANSWER)
     skipped: list[str] = []
+    fo = _Failover()
     for round_ in range(2):
         for provider, model in order:
             if not _provider_enabled(provider):
                 continue
+            token, why = fo.begin(round_), None
             try:
                 return _try_model(task, provider, model, system, prompt, max_tokens, temp, effort, top_p, top_k)
-            except _Skip as why:
-                skipped.append(f"{model}: {why}")
+            except _Skip as exc:
+                why = exc
+                skipped.append(f"{model}: {exc}")
                 continue
             except Exception as exc:  # never let one model's bug kill the question
+                why = exc
                 log.warning("LLM %s on %s failed unexpectedly: %s", task, model, exc, exc_info=True)
                 skipped.append(f"{model}: {exc}")
+            finally:
+                fo.end(token, provider, model, why)
         if round_ or limit_hit() or not _wait_for_model(task, order):
             break
     log.warning("LLM %s: no model could answer -- %s", task, "; ".join(skipped))
@@ -785,14 +885,17 @@ class _SummaryStream:
 
 def _try_model_stream(task, provider, model, system, prompt, max_tokens, temperature, effort, on_text,
                       top_p: float = 1.0, top_k: int = 0) -> LLMResult:
+    t_admit = time.perf_counter()
     st, timeout, max_tokens = _admit(provider, model, system, prompt, max_tokens)
     payload = {**_payload(provider, model, system, prompt, max_tokens, temperature, effort, top_p, top_k), "stream": True}
     base, key = config.PROVIDERS[provider]
     url = f"{base}/chat/completions"
-    t0 = time.perf_counter()
+    t0 = _mark_sent(t_admit)
+    att = _ATTEMPT.get()
     stream = _SummaryStream(on_text)
     sent_any = False
     usage: dict = {}
+    finish = None
     try:
         with requests.post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                            json=payload, timeout=timeout, stream=True) as resp:
@@ -814,8 +917,11 @@ def _try_model_stream(task, provider, model, system, prompt, max_tokens, tempera
                     continue
                 usage = obj.get("usage") or (obj.get("x_groq") or {}).get("usage") or usage
                 for choice in obj.get("choices") or []:
+                    finish = choice.get("finish_reason") or finish
                     piece = (choice.get("delta") or {}).get("content")
                     if piece:
+                        if att is not None and "ttft_ms" not in att:
+                            att["ttft_ms"] = round((time.perf_counter() - t0) * 1000, 1)  # first text from the provider
                         before = stream.pos
                         stream.feed(piece)
                         sent_any = sent_any or stream.pos != before
@@ -831,12 +937,13 @@ def _try_model_stream(task, provider, model, system, prompt, max_tokens, tempera
     if not isinstance(data, dict):
         _record(task, provider, model, "bad_json", ms, prompt_tokens=usage.get("prompt_tokens"),
                 completion_tokens=usage.get("completion_tokens"), error=stream.buf[:200], reply=stream.buf,
-                usage=usage)
+                finish=finish, usage=usage)
         if sent_any:
             raise _StreamBroken("unparseable reply after text was sent")
         raise _Skip("unparseable reply")
     _record(task, provider, model, "ok", ms, prompt_tokens=usage.get("prompt_tokens"),
-            completion_tokens=usage.get("completion_tokens"), cached_tokens=_cached_tokens(usage))
+            completion_tokens=usage.get("completion_tokens"), cached_tokens=_cached_tokens(usage),
+            json_fix=_JSON_FIX.get())
     tokens.learn(provider, tokens.count(system) + tokens.count(prompt), usage.get("prompt_tokens"))
     return LLMResult(data, model, provider, usage.get("prompt_tokens"), usage.get("completion_tokens"), ms)
 
@@ -854,20 +961,27 @@ def chat_json_stream(task: str, prompt: str, *, system: str, on_text, models: li
     temp = temp if temperature is None else temperature
     order = models or config.LLM_MODELS_ANSWER
     skipped: list[str] = []
+    fo = _Failover()
     for round_ in range(2):
         for provider, model in order:
             if not _provider_enabled(provider):
                 continue
+            token, why = fo.begin(round_), None
             try:
                 return _try_model_stream(task, provider, model, system, prompt, max_tokens, temp, effort, on_text, top_p, top_k)
-            except _Skip as why:
-                skipped.append(f"{model}: {why}")
-            except _StreamBroken as why:
-                log.warning("LLM %s stream on %s broke: %s", task, model, why)
+            except _Skip as exc:
+                why = exc
+                skipped.append(f"{model}: {exc}")
+            except _StreamBroken as exc:
+                why = exc
+                log.warning("LLM %s stream on %s broke: %s", task, model, exc)
                 return None
             except Exception as exc:
+                why = exc
                 log.warning("LLM %s stream on %s failed unexpectedly: %s", task, model, exc, exc_info=True)
                 skipped.append(f"{model}: {exc}")
+            finally:
+                fo.end(token, provider, model, why)
         if round_ or limit_hit() or not _wait_for_model(task, order):
             break
     log.warning("LLM %s: no model could stream -- %s", task, "; ".join(skipped))
