@@ -18,8 +18,8 @@ combine:
   - "Same engine and the same split-by column: one SQL with a CTE per metric, each GROUP BY that column, then JOIN the CTEs ON LOWER(TRIM(a.col)) = LOWER(TRIM(b.col)) (place names differ in case between tables) and compute the ratio / gap in the outer SELECT."
   - "Different engines (public.* = Postgres, hes_gold / hes_silver / gmr_wfm_silver = Athena): one query per engine, each grouped by the same place column; code lines them up by name."
   - "MDM tables have no project column on some tables: Agra = zones AGRA, ALIGARH, ETAH, FIROZABAD, MATHURA; Kashi = AZAMGARH, VARANASI I, VARANASI II; Triveni = MIRZAPUR, PRAYAGRAJ I, PRAYAGRAJ II (or LOWER(cluster) where it exists)."
-  - "WFM x MDM per meter: the meter serial (UPPER(TRIM(meter_serial_number)) = UPPER(TRIM(meter_no))), both sides inside one Athena query (gmr_wfm_silver + hes_gold)."
-  - "'per 1,000 installed' = metric * 1000.0 / installed meters of the same place; 'share' / '%' = part * 100.0 / NULLIF(whole, 0)."
+  - "WFM x MDM per meter: one Athena query joining on the serial -- gmr_wfm_silver.unified_installations UPPER(TRIM(new_meter_serial_number)) = UPPER(TRIM(hes_gold.<t>.meter_no)) (SAT batch: gmr_wfm_silver.sat_meter_mappings.meter_serial_number). A meter's OEM / make for an MDM finding = unified_installations.new_meter_make on that join (UPPER(TRIM()), NULL = 'Unknown')."
+  - "'per 1,000 installed' / 'share of installed' = finding * 1000.0 (or * 100.0) / the INSTALLED BASE: a SEPARATE CTE over ALL installed meters of the group (every meter, not only the ones joined to the finding -- an inner join makes the base the flagged meters and the rate absurd), limited to the places the finding table covers (e.g. tamper / meter events = Kashi only: base = Kashi installs). Say the base used."
 
 metrics:
   # ---------------- WFM (Postgres unless said) ----------------

@@ -107,6 +107,25 @@ def _verified_direct_plan(triage: dict, question: str) -> dict | None:
     return plan if _code_presented(plan["sql"], question) else None
 
 
+def _rescue_base(state: AgentState, triage: dict, ctx, ps: dict) -> str:
+    """Plan prompt for the rescue re-plan (rescue.py): the picked metrics' tables added to the schema, and both
+    catalogs opened when those metrics span WFM and MDM (as the cross-engine split retry does)."""
+    tables, other = RS.plan_scope(state["question"], triage)
+    if other and not triage.get("cross_domain"):
+        triage["cross_domain"] = other
+    have = {str(t).lower() for t in triage.get("tables") or []}
+    new = [t for t in tables if t not in have]
+    if not new and not other:
+        return ctx.base_prompt
+    catalog = get_catalog("all" if triage.get("cross_domain") else triage["domain"])
+    ctx.base_prompt, used = PL._plan_prompt({**triage, "tables": [*(triage.get("tables") or []), *new], "source": "widened"},
+                                           catalog, (state.get("prior_turns") or [None])[-1])
+    C._LAST_CONTEXT.pop(triage["question"], None)
+    ctx.repair_prompt = PL.repair_base(triage["question"], ctx.base_prompt)
+    ps["schema_tables"] = used
+    return ctx.base_prompt
+
+
 def controller_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Who controls it: the LLM writes the tool request; application code decides
     when no further tool is needed.
@@ -173,7 +192,10 @@ def controller_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         if (_routing.repeated_error(state) or limits.retries_exhausted(attempt)) and _routing.rescue_due(state):
             # Retries spent (routing sent it back once for this): the last try gets the semantic layer and
             # decomposes the question into one query per metric (rescue.py) -- only on this failure path.
-            prompt = f"{prompt}\n\n{RS.section(state['question'], triage)}"
+            base = _rescue_base(state, triage, ctx, ps)
+            catalog = get_catalog("all" if triage.get("cross_domain") else triage["domain"])
+            prompt = (f"{base}{PL._repair_hint(last_error.get('sql') or '', last_error['message'], catalog)}"
+                      f"\n\n{RS.section(state['question'], triage)}")
             rescued = {"rescued": True}
             triage["decomposed"] = True
             C._step(ps, "rescue", time.perf_counter(), outcome="retries spent -- rescue re-plan (metrics + drivers)")
@@ -252,7 +274,8 @@ def controller_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         rescued = {"rescued": True}
         triage["decomposed"] = True
         t0 = time.perf_counter()
-        res = llm_gateway.chat_json("sql", f"{ctx.base_prompt}\n\n{RS.section(state['question'], triage)}",
+        base = _rescue_base(state, triage, ctx, ps)
+        res = llm_gateway.chat_json("sql", f"{base}\n\n{RS.section(state['question'], triage)}",
                                     system=PL._PLAN_SYSTEM, models=settings.LLM_MODELS_SQL,
                                     max_tokens=settings.LLM_MAX_TOKENS_SQL)
         if res is None:

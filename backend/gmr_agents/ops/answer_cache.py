@@ -114,6 +114,8 @@ def _version() -> str:
     data_dir = os.path.dirname(business_rules.PATH)
     sources = [business_rules.PATH, business_rules.EXAMPLES_PATH, business_rules.CHARTS_PATH,
                os.path.join(data_dir, "table_metadata.yaml"), os.path.join(data_dir, "kpi_definitions.yaml"),
+               # rescue re-plan knowledge (agents/sql_writer/rescue.py)
+               os.path.join(data_dir, "semantic_layer.yaml"), os.path.join(data_dir, "domain_knowledge.yaml"),
                os.path.join(os.path.dirname(_PACKAGE_DIR), ".env")]
     digest = _hash(sources, _CODE_DIGEST.copy())
     version = f"{refreshed}|{digest.hexdigest()[:16]}|{datetime.now(_IST):%Y-%m-%d}"

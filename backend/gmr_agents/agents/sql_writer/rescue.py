@@ -155,8 +155,24 @@ def _metric_line(key: str, m: dict) -> str:
     return "; ".join(parts)
 
 
-def section(question: str, triage: dict) -> str:
-    """The RESCUE block appended to the plan prompt ('' when nothing in the semantic layer matches)."""
+def _domain(table_ref: str) -> str:
+    return "mdm" if str(table_ref or "").lower().startswith(("hes_gold.", "hes_silver.")) else "wfm"
+
+
+def plan_scope(question: str, triage: dict) -> tuple[list[str], str | None]:
+    """(tables of the picked metrics, the OTHER system when they span WFM and MDM -- else None). The rescue
+    re-plan puts those tables in the schema and opens both catalogs, as the cross-engine retry does (live 30 Nov:
+    'OEM tamper alerts per 1,000 installed' was routed to MDM only and the WFM install table was rejected)."""
+    keys, _lines = _keys_and_drivers(question, triage)
+    all_m = metrics()
+    refs = [all_m[k]["table"] for k in keys if k in all_m]
+    tables = list(dict.fromkeys(_table_name(r).lower() for r in refs))
+    own = (triage or {}).get("domain") or "wfm"
+    other = next((d for d in dict.fromkeys(_domain(r) for r in refs) if d != own), None)
+    return tables, other
+
+
+def _keys_and_drivers(question: str, triage: dict) -> tuple[list[str], list[str]]:
     q = " ".join([str(question or ""), str((triage or {}).get("question") or "")])
     keys = pick_metrics(q, (triage or {}).get("tables"))
     drivers = pick_drivers(q)
@@ -173,7 +189,12 @@ def section(question: str, triage: dict) -> str:
     if driver_keys:
         # why / open: the asked measure (best wording match) and its drivers -- not every loosely matching metric
         keys = keys[:2] + driver_keys
-    keys = list(dict.fromkeys(keys))[:MAX_METRICS]
+    return list(dict.fromkeys(keys))[:MAX_METRICS], driver_lines
+
+
+def section(question: str, triage: dict) -> str:
+    """The RESCUE block appended to the plan prompt ('' when nothing in the semantic layer matches)."""
+    keys, driver_lines = _keys_and_drivers(question, triage)
     all_m = metrics()
     lines = [_metric_line(k, all_m[k]) for k in keys if k in all_m]
     if not lines:

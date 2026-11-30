@@ -74,5 +74,14 @@ def test_why_question_gets_drivers_and_open_question_falls_back_to_overall():
     assert rescue.pick_drivers("How many meters were installed yesterday?") == []
 
 
+def test_scope_opens_the_other_system_when_metrics_span_both():
+    # live 30 Nov: routed to MDM only, the WFM install table was rejected by the safety check
+    tables, other = rescue.plan_scope("Which OEM's meters have the most tamper alerts per 1,000 installed?",
+                                      {"domain": "mdm", "tables": ["tamper_alerts"]})
+    assert other == "wfm" and "gold_mi_installation_month_agg" in tables
+    _t, other = rescue.plan_scope("Rank divisions by open O&M tickets per 1,000 installed meters.", {"domain": "wfm"})
+    assert other is None
+
+
 def test_no_match_no_block():
     assert rescue.section("hello there", {"tables": []}) == ""
