@@ -13,7 +13,11 @@ from gmr_agents.supervisor import context
 from gmr_agents.supervisor.state import AgentState
 from gmr_agents.agents import common as C
 from gmr_agents.agents.router import triage as RT
+from gmr_agents.agents.knowledge import glossary as GL
+from gmr_agents.agents.common import _step
+from gmr_agents.agents.followups import _followup_options
 from gmr_agents.supervisor.steps import _tick
+import time
 
 
 # --------------------------------------------------------------------------- #
@@ -23,12 +27,16 @@ from gmr_agents.supervisor.steps import _tick
 def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Who controls it: the LLM (triage call) decides kind / topics / tables /
     resolved follow-up question; a near-exact wording of a verified example is
-    routed by code without an LLM call (RT._route)."""
+    routed by code without an LLM call (RT._route). Before both, a plain
+    definition question ('What is block load?') is answered from the glossary by
+    code (agents/knowledge/glossary.py) and the graph ends (route 'answered')."""
     ctx = context.get(config)
     ps = ctx.pipeline_state
     prior = state.get("prior_turns") or []
     C._emit(ps, "status", message="Understanding your question")
     ps["memory_turns"] = prior
+    if (entry := GL.match(state["question"], prior)) is not None:
+        return _glossary_answer(state, ps, prior, entry)
     triage = RT._route(ps, prior)
     if triage is None:
         triage = RT._triage(ps, prior)
@@ -51,6 +59,26 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
     route = triage["kind"] if triage["kind"] in ("explain", "chitchat", "out_of_scope") else "data"
     return {"route": route, "triage": triage,
             "attempt": 0, "status": "running", "step_count": _tick(state)}
+
+
+def _glossary_answer(state: AgentState, ps: dict, prior: list[dict], entry: dict) -> dict[str, Any]:
+    """A plain 'what is <term>?' answered from catalog/data/glossary.yaml by code (agents/knowledge/glossary.py):
+    no triage call, no explain call. Logged as kind 'explain' with source 'glossary'."""
+    t0 = time.perf_counter()
+    written = GL.answer(ps, entry, _followup_options)
+    triage = {"kind": "explain", "question": state["question"], "followup": False, "domain": entry.get("domain") or "",
+              "parts": [], "examples": [], "assumption": "", "topics": [], "tables": [], "reply": "",
+              "source": "glossary", "glossary_term": entry["id"]}
+    triage["language"], ps["detected_language"] = language.resolve(
+        state["question"], ps.get("language_pref") or language.AUTO, None, prior)
+    ps["target_language"] = triage["language"]
+    ps["triage"] = triage
+    ps["routing"] = {"domain": triage["domain"], "topics": [], "tables": [], "source": "glossary"}
+    ps["answer_language"] = "en"  # written in English; main._in_language translates for another target
+    _step(ps, "glossary", t0, term=entry["id"])
+    C._finish(ps, written["summary"], refused=False, source="glossary", followups=written["followups"],
+              insights=written["insights"], agent=triage["domain"] or None)
+    return {"route": "answered", "triage": triage, "attempt": 0, "status": "answered", "step_count": _tick(state)}
 
 
 def reply_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:

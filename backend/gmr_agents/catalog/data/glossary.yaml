@@ -1,0 +1,976 @@
+# Domain glossary: short definitions answered by code, with no LLM call (agents/knowledge/glossary.py), 30 Nov 2026.
+#
+# A message is answered from here ONLY when the whole message is a definition ask about ONE term listed below
+# ("What is block load?", "What does DTR mean?", "SAT full form", "PMPM kya hai"). Anything else in the message -- a
+# place, a period, a number, a second term, 'how many', 'how is it calculated' -- leaves it to the normal pipeline.
+#
+#   <id>:
+#     kind        concept | metric
+#                   concept: a system / acronym / thing. Matched by 'what is X', 'explain X', 'define X', 'what does X
+#                            mean', 'meaning of X', 'X full form', 'X kya hai'.
+#                   metric:  something with a value ('defect rate', 'SAIDI'). 'What is the defect rate?' usually asks
+#                            for the NUMBER, so a metric is matched only by wording that can only mean a definition:
+#                            'what does X mean', 'define X', 'meaning of X', 'X full form', 'what is meant by X'.
+#                            'What is X' / 'explain X' / 'how is X calculated' go to the normal pipeline.
+#     term        the heading shown in the answer
+#     aliases     every spelling / abbreviation that names it (matched whole, case-insensitive; the term and id are
+#                 aliases too). Never put a word here that also names something else.
+#     definition  plain business words. Facts only from: business_rules.yaml explain_only / topic rules,
+#                 table_metadata.yaml, kpi_definitions.yaml (source: gmr), or standard power-sector / metering usage
+#                 (source: standard). Never invent a GMR threshold, rule or workflow.
+#     source      gmr | standard | gmr+standard
+#     domain      wfm | mdm (optional) -- which data the follow-up suggestions come from
+#     ask         (optional) words describing the related data, used to pick verified follow-up questions
+#     related     (optional) other ids -- for maintainers only, not shown in the answer
+#
+# To add a term: add an entry, run  python -m pytest tests/test_glossary_nov30.py  -- the test checks every alias is
+# unique and that no logged data question would be caught.
+
+version: 1
+
+terms:
+  # ---------------------------------------------------------------- programme and systems
+  gmr:
+    kind: concept
+    term: "GMR smart-meter programme"
+    aliases: [gmr, gmr programme, gmr program, gmr smart meter programme, gmr smart metering programme, gmr project]
+    definition: >-
+      In this assistant, GMR means GMR's smart-meter programme in Uttar Pradesh: installing smart meters for consumers,
+      distribution transformers (DTs) and feeders in three projects -- Agra (discom DVVNL), and Kashi and Triveni
+      (discom PUVVNL) -- getting them accepted (SAT), billing for them, and keeping them working (O&M). Its data has two
+      sides: WFM (the field work and business record) and MDM (what the meters themselves recorded).
+    source: gmr
+    related: [wfm, mdm, discom]
+  wfm:
+    kind: concept
+    term: "WFM (Workforce Management)"
+    aliases: [wfm, workforce management, work force management, wfm system, wfm data]
+    definition: >-
+      WFM is the field-work and business side of the programme -- what people and stock did. It holds meter
+      installations (MI) and replacements, SAT batches, invoices, revenue and receivables (lumpsum, PMPM), inventory and
+      stock, O&M complaints / tickets, technicians and their productivity, and each meter's journey from delivery to
+      revenue.
+    source: gmr
+    domain: wfm
+    ask: meters installed
+    related: [mdm, mdm_vs_wfm]
+  mdm:
+    kind: concept
+    term: "MDM / MDMS (Meter Data Management System)"
+    aliases: [mdm, mdms, meter data management, meter data management system, mdm system, mdm data]
+    definition: >-
+      MDM is the system that stores and processes the data the installed meters themselves record, collected through
+      the head-end system (HES): half-hour block load, daily readings, billing registers and events. In this programme it
+      covers the consumer-to-feeder mapping audit, power quality (voltage and current), DT loading, supply reliability
+      (SAIDI / SAIFI), energy audit (feeder and LT loss), power factor, load violations, theft and tamper analysis.
+    source: gmr+standard
+    domain: mdm
+    ask: mapping audit
+    related: [hes, wfm, mdm_vs_wfm]
+  mdm_vs_wfm:
+    kind: concept
+    term: "Difference between MDM and WFM"
+    aliases: [difference between mdm and wfm, difference between wfm and mdm, mdm vs wfm, wfm vs mdm, mdm versus wfm,
+              wfm versus mdm, mdm and wfm difference, wfm and mdm difference, mdm and wfm, wfm and mdm]
+    definition: >-
+      WFM is the work and business record -- installations, SAT, billing and revenue, stock, O&M tickets, technicians: it
+      says what was done to a meter. MDM is the meter's own measured data -- readings, voltage, current, load, power
+      factor, outages, losses, feeder mapping: it says what the meter recorded once it was working. The two meet on the
+      meter serial number.
+    source: gmr
+    related: [wfm, mdm]
+  hes:
+    kind: concept
+    term: "HES (Head-End System)"
+    aliases: [hes, head end system, head-end system, headend system, head end, hes system, hes data]
+    definition: >-
+      The head-end system is the software that talks to the smart meters over the communication network: it collects
+      their readings and event logs and sends them on to MDM (it can also send commands to meters). In this programme's
+      data, HES supplies the half-hour block load, daily register readings, monthly billing registers, power-outage
+      records and meter event logs.
+    source: gmr+standard
+    domain: mdm
+    related: [mdm, block_load, daily_usage]
+  ami:
+    kind: concept
+    term: "AMI (Advanced Metering Infrastructure)"
+    aliases: [ami, advanced metering infrastructure]
+    definition: >-
+      AMI is the whole smart-metering set-up: the smart meters, the two-way communication network that links them, the
+      head-end system (HES) that collects their data, and the meter data management system (MDM) that stores and
+      processes it.
+    source: standard
+    related: [smart_meter, hes, mdm]
+  smart_meter:
+    kind: concept
+    term: "Smart meter"
+    aliases: [smart meter, smart meters, smart metering, sm]
+    definition: >-
+      An electricity meter that records consumption and electrical quantities (voltage, current, power factor) at short
+      intervals and sends them automatically over a communication network to the head-end system, instead of being read
+      by hand. It also logs events such as power failures and tampers.
+    source: standard
+    related: [hes, block_load, ami]
+  kpi:
+    kind: concept
+    term: "KPI (Key Performance Indicator)"
+    aliases: [kpi, kpis, key performance indicator, key performance indicators]
+    definition: >-
+      A measure used to track how the programme is doing, for example meters installed (MI progress), SAT %, defect rate,
+      O&M ticket ageing, feeder loss % or SAIDI. Each dashboard card shows one or more KPIs.
+    source: standard
+  gold_silver_layer:
+    kind: concept
+    term: "Silver and gold data layers"
+    aliases: [gold layer, silver layer, gold and silver layer, silver and gold layer, gold silver layer, gold tables,
+              silver tables, medallion architecture]
+    definition: >-
+      The data is stored in layers by the ETL. The silver layer holds cleaned record-level data (one row per meter,
+      ticket, reading or event). The gold layer holds pre-counted summary tables built from silver for the dashboard
+      cards (counts per day / month / place), so a card total is a sum of these pre-counted rows.
+    source: gmr
+
+  # ---------------------------------------------------------------- places and organisations
+  discom:
+    kind: concept
+    term: "Discom (distribution company)"
+    aliases: [discom, discoms, distribution company, power distribution company, distribution utility]
+    definition: >-
+      A discom is the electricity distribution company that supplies consumers in an area and owns the network (feeders,
+      transformers, meters). In this programme: DVVNL for the Agra project, and PUVVNL for the Kashi and Triveni projects.
+    source: gmr+standard
+    related: [dvvnl, puvvnl, project]
+  dvvnl:
+    kind: concept
+    term: "DVVNL"
+    aliases: [dvvnl, dakshinanchal vidyut vitran nigam, dakshinanchal vidyut vitran nigam limited, dakshinanchal]
+    definition: >-
+      Dakshinanchal Vidyut Vitran Nigam Limited, the Uttar Pradesh discom for the Agra project of this programme.
+    source: gmr+standard
+    related: [discom, puvvnl]
+  puvvnl:
+    kind: concept
+    term: "PUVVNL"
+    aliases: [puvvnl, purvanchal vidyut vitran nigam, purvanchal vidyut vitran nigam limited, purvanchal]
+    definition: >-
+      Purvanchal Vidyut Vitran Nigam Limited, the Uttar Pradesh discom for the Kashi and Triveni projects of this
+      programme (a PUVVNL figure = Kashi + Triveni).
+    source: gmr+standard
+    related: [discom, dvvnl]
+  project:
+    kind: concept
+    term: "Project / cluster"
+    aliases: [cluster, clusters, project cluster, projects in gmr, gmr projects, gmr clusters]
+    definition: >-
+      The programme is split into three projects (also called clusters): Agra, Kashi and Triveni. Places go project >
+      discom > zone > circle > division > sub-division. 'Varanasi' as a zone means the zones Varanasi I and Varanasi II;
+      'Varanasi project' means Kashi.
+    source: gmr
+    related: [discom]
+
+  # ---------------------------------------------------------------- network and meter types
+  dtr:
+    kind: concept
+    term: "DT / DTR (Distribution Transformer)"
+    aliases: [dt, dtr, dts, dtrs, distribution transformer, distribution transformers, transformer, dt meter, dtr meter,
+              dt meters, dtr meters]
+    definition: >-
+      A distribution transformer steps the supply down from the 11 kV line to the low voltage (433 V three-phase /
+      230 V single-phase) that consumers use; each DT feeds a group of consumers. A DT meter measures the energy passing
+      through it. The dashboard shows the category as 'DTR' for installation, SAT, non-SAT, defect and utilization cards
+      and 'DT' elsewhere -- they are the same thing.
+    source: gmr+standard
+    domain: mdm
+    ask: dt loading
+    related: [feeder, dt_loading, feeder_loss]
+  feeder:
+    kind: concept
+    term: "Feeder"
+    aliases: [feeder, feeders, feeder meter, feeder meters, 11 kv feeder, 33 kv feeder]
+    definition: >-
+      A feeder is a line leaving a substation that carries power to an area (usually at 11 kV); many distribution
+      transformers hang off one feeder. A feeder meter at the substation measures the energy sent out on it. Feeder (and
+      HT) meters read the secondary side of their current / voltage transformers, so their readings are multiplied by the
+      meter's multiplying factor (MF) to get the true energy.
+    source: gmr+standard
+    domain: mdm
+    ask: feeder loss
+    related: [dtr, feeder_loss, mf, mapping_audit]
+  meter_category:
+    kind: concept
+    term: "Meter categories"
+    aliases: [meter category, meter categories, category of meter, categories of meters, types of meters, meter types]
+    definition: >-
+      Meters are of three categories: Consumer (at a customer's premises), DT / DTR (on a distribution transformer) and
+      Feeder (on a substation feeder). Consumer meters are further typed 1PH (single-phase), 3PH (three-phase), LTCT and
+      HTCT.
+    source: gmr
+    related: [ph1_ph3, ltct, htct, dtr, feeder]
+  ph1_ph3:
+    kind: concept
+    term: "1PH / 3PH meters"
+    aliases: [1ph, 3ph, 1 ph, 3 ph, 1ph meter, 3ph meter, single phase meter, three phase meter, 1ph and 3ph, 3ph and 1ph]
+    definition: >-
+      1PH = single-phase whole-current consumer meter (typical homes); 3PH = three-phase whole-current consumer meter
+      (larger homes, shops, small industry). 'Whole-current' means the load current flows through the meter directly,
+      without current transformers.
+    source: standard
+    related: [meter_category, ltct, htct]
+  ltct:
+    kind: concept
+    term: "LTCT meter"
+    aliases: [ltct, lt ct, ltct meter, lt ct meter, low tension ct meter]
+    definition: >-
+      LTCT = low-tension, current-transformer-operated meter: a three-phase meter for a large low-voltage load, measuring
+      through current transformers (CTs) because the current is too high to pass through the meter. In this data LTCT
+      meters appear both as consumer meters and as DT meters.
+    source: gmr+standard
+    related: [htct, ct_pt, mf]
+  htct:
+    kind: concept
+    term: "HTCT meter"
+    aliases: [htct, ht ct, htct meter, ht ct meter, high tension ct meter]
+    definition: >-
+      HTCT = high-tension meter that measures a high-voltage (e.g. 11 kV) supply through current and voltage
+      transformers (CT / PT). Used for HT consumers and feeders; in this data HTCT meters appear both as consumer meters
+      and as feeder meters.
+    source: gmr+standard
+    related: [ltct, ct_pt, mf]
+  ct_pt:
+    kind: concept
+    term: "CT / PT (current and potential transformers)"
+    aliases: [ct, pt, ct pt, ct and pt, ct/pt, current transformer, potential transformer, voltage transformer, ct ratio]
+    definition: >-
+      Instrument transformers that let a meter measure a large current (CT) or a high voltage (PT) by scaling it down.
+      The meter then reads the small secondary values, and the true quantity = reading x the transformer ratio (the
+      multiplying factor, MF).
+    source: standard
+    related: [mf, ltct, htct]
+  mf:
+    kind: concept
+    term: "MF (Multiplying Factor)"
+    aliases: [mf, multiplying factor, multiplication factor, meter multiplying factor]
+    definition: >-
+      The factor by which a CT / PT-operated meter's reading is multiplied to get the true energy (it comes from the CT
+      and PT ratios). Feeder and HT meters in this data read the secondary side -- about 63 V per phase and a few amps --
+      so true energy = reading x MF.
+    source: gmr+standard
+    related: [ct_pt, feeder]
+  oem:
+    kind: concept
+    term: "OEM (meter manufacturer)"
+    aliases: [oem, oems, original equipment manufacturer, meter make, meter manufacturer, meter vendor]
+    definition: >-
+      OEM is the company that made the meter (also called make, vendor or brand). The OEMs in this programme's data are
+      AEW, CAP, HPL and SEIPL (plus 'Unknown' where the make is not recorded).
+    source: gmr
+    domain: wfm
+    ask: defect rate by OEM
+    related: [defect_rate]
+
+  # ---------------------------------------------------------------- meter readings (HES / MDM)
+  block_load:
+    kind: concept
+    term: "Block load (block load profile)"
+    aliases: [block load, blockload, block-load, block load data, blockload data, block load profile, block loads,
+              block readings, block reading, block data, block usage, half hourly readings, half hour readings,
+              half-hourly readings, interval data, interval readings]
+    definition: >-
+      Block load is the meter's interval data: one record for every fixed time block -- in this programme's HES data,
+      every half-hour, so 48 blocks a day. Each block holds the energy used in that half-hour only (kWh / kVAh import
+      and export, not a running total) and the voltage and current (per phase for three-phase, DT and feeder meters).
+      It is the source for load profiles, power quality, DT loading and outage checks. Daily usage, by contrast, is the
+      cumulative register reading taken once a day.
+    source: gmr+standard
+    domain: mdm
+    ask: block load data coverage
+    related: [daily_usage, billing_profile, hes]
+  daily_usage:
+    kind: concept
+    term: "Daily usage (daily register readings)"
+    aliases: [daily usage, daily readings, daily reading, daily register, daily register reading, daily load profile,
+              daily profile, midnight reading, midnight readings]
+    definition: >-
+      The meter's cumulative register reading taken once a day at 00:00 (kWh / kVAh import and export, plus the
+      billing-period maximum demand). Because it is a running total, a day's (or a period's) consumption = the later
+      reading minus the earlier one.
+    source: gmr+standard
+    domain: mdm
+    related: [block_load, billing_profile]
+  billing_profile:
+    kind: concept
+    term: "Billing profile (billing register)"
+    aliases: [billing profile, billing register, billing data, billing record, billing readings, meter billing data]
+    definition: >-
+      The meter's monthly billing record: the cumulative kWh / kVAh reading at the bill date, the month's billed
+      consumption, the billing maximum demand in kW / kVA and when it occurred, the billing-period power factor and the
+      hours the meter was powered.
+    source: gmr+standard
+    domain: mdm
+    related: [daily_usage, maximum_demand]
+  meter_events:
+    kind: concept
+    term: "Meter events (event log)"
+    aliases: [meter events, meter event, event log, event logs, meter event log, events data]
+    definition: >-
+      The log the meter keeps of things that happened to it, each with a time: power failure and restoration, low or high
+      voltage, low power factor, earth load, neutral missing, current bypass, cover opened, magnet and other tampers.
+    source: gmr+standard
+    domain: mdm
+    related: [tamper_alert, block_load]
+
+  # ---------------------------------------------------------------- energy units and electrical terms
+  kwh:
+    kind: concept
+    term: "kWh (kilowatt-hour, a 'unit')"
+    aliases: [kwh, kilowatt hour, kilowatt-hour, kilo watt hour, unit of electricity, units of electricity]
+    definition: >-
+      The unit of electrical energy: 1 kW used for 1 hour. One kWh is one 'unit' on an electricity bill. MU (million
+      units) = 1,000,000 kWh.
+    source: standard
+    related: [kvah, mu]
+  kvah:
+    kind: concept
+    term: "kVAh (kilovolt-ampere-hour)"
+    aliases: [kvah, kilovolt ampere hour, kilo volt ampere hour]
+    definition: >-
+      Apparent energy: what the network actually has to carry. kWh / kVAh = the average power factor, so kVAh is higher
+      than kWh whenever the power factor is below 1.
+    source: standard
+    related: [kwh, power_factor, kva]
+  kva:
+    kind: concept
+    term: "kVA and kW"
+    aliases: [kva, kw, kilowatt, kilovolt ampere, kva and kw, kw and kva, kw vs kva, kva vs kw]
+    definition: >-
+      kW is real power (what does the work); kVA is apparent power (what the wires and transformer must carry). kW = kVA x
+      power factor. Transformer ratings and DT loading are in kVA; sanctioned load and maximum demand are usually in kW.
+    source: standard
+    related: [power_factor, dt_loading, sanctioned_load]
+  mu:
+    kind: concept
+    term: "MU (million units)"
+    aliases: [mu, million units, million unit]
+    definition: "A million kWh (units) of energy. Energy-audit totals (input, output, energy gap) are shown in MU."
+    source: standard
+    related: [kwh, feeder_loss]
+  power_factor:
+    kind: concept
+    term: "Power factor (PF)"
+    aliases: [power factor, pf]
+    definition: >-
+      The ratio of real power (kW) to apparent power (kVA), between 0 and 1. A low power factor means more current flows
+      for the same useful energy, which loads transformers and lines and raises losses. In this data a meter's PF over a
+      period = kWh / kVAh; the Low Power Factor card flags readings below 0.9.
+    source: gmr+standard
+    domain: mdm
+    ask: low power factor meters
+    related: [low_pf, kvah]
+  maximum_demand:
+    kind: concept
+    term: "MD (Maximum Demand)"
+    aliases: [maximum demand, max demand, md, peak demand]
+    definition: >-
+      The highest average load (kW or kVA) a consumer drew over any one demand interval in the billing period, recorded
+      by the meter with its date and time. It is compared with the sanctioned load to find overloads and load violations.
+    source: gmr+standard
+    domain: mdm
+    related: [sanctioned_load, load_violation]
+  sanctioned_load:
+    kind: concept
+    term: "Sanctioned load"
+    aliases: [sanctioned load, contracted load, connected load sanctioned, sanction load]
+    definition: >-
+      The load (usually in kW) the discom has approved for a consumer's connection. Drawing a maximum demand above it is a
+      load violation.
+    source: standard
+    related: [maximum_demand, load_violation]
+  phase_imbalance:
+    kind: concept
+    term: "Phase imbalance"
+    aliases: [phase imbalance, phase unbalance, unbalanced phases, imbalance, unbalance]
+    definition: >-
+      On a three-phase supply, the three phases should carry similar voltages and currents. Imbalance means one phase
+      differs from the others -- usually because single-phase loads are crowded on one phase -- which heats transformers
+      and raises losses. The dashboard measures it as voltage unbalance (VUI), current unbalance and the 3-sigma voltage /
+      current imbalance cards.
+    source: gmr+standard
+    domain: mdm
+    related: [vui, current_unbalance]
+
+  # ---------------------------------------------------------------- installation, SAT and money (WFM)
+  mi:
+    kind: concept
+    term: "MI (Meter Installation)"
+    aliases: [mi, meter installation, meter installations, m i]
+    definition: >-
+      In WFM, MI means meter installation -- a smart meter fitted at site. MI progress counts new installs only;
+      replacement installs (new meters fitted for defective ones) are excluded. In the MDM mapping-audit cards, MI means
+      something else: consumers declared (tagged) to a feeder in the meter records.
+    source: gmr
+    domain: wfm
+    ask: meters installed
+    related: [mi_progress, replacement_install, mi_ci]
+  mi_progress:
+    kind: metric
+    term: "MI progress (meters installed, KPI 1)"
+    aliases: [mi progress, meters installed, installation progress, mi progress kpi]
+    definition: >-
+      The count of new meters installed in the chosen period and place: meters with a serial number and a category, not
+      counting replacement installs.
+    source: gmr
+    domain: wfm
+    ask: meters installed
+    related: [mi, replacement_install]
+  sat:
+    kind: concept
+    term: "SAT (Site Acceptance Test)"
+    aliases: [sat, site acceptance test, site acceptance testing, s a t, sat test]
+    definition: >-
+      SAT is the test at site that installed meters pass to be accepted as working. Meters
+      are SAT-done in numbered batches per project (SAT-1, SAT-2, ...), each with its SAT, invoice and collection dates.
+      A meter becomes due for SAT once it was installed on or before its project's SAT eligibility cutoff; lumpsum and
+      PMPM payments for a meter are invoiced only after its SAT.
+    source: gmr
+    domain: wfm
+    ask: SAT progress
+    related: [sat_batch, eligible_mi, non_sat, sat_percentage, lumpsum, pmpm]
+  sat_batch:
+    kind: concept
+    term: "SAT batch"
+    aliases: [sat batch, sat batches, sat stage, sat stages, sat number]
+    definition: >-
+      A group of meters taken through SAT together, numbered per project as SAT-1, SAT-2, ... Each batch has its own SAT
+      date, invoice date and collection date.
+    source: gmr
+    domain: wfm
+    ask: SAT batch wise
+    related: [sat]
+  eligible_mi:
+    kind: metric
+    term: "Eligible MI (eligible for SAT)"
+    aliases: [eligible mi, eligible mi for sat, eligible for sat, sat eligible, sat eligibility, eligible meters]
+    definition: >-
+      Installed meters whose installation date is on or before their project's SAT eligibility cutoff date -- the meters
+      that are due for SAT now. Meters installed after the cutoff are not yet due.
+    source: gmr
+    domain: wfm
+    ask: eligible pending SAT
+    related: [sat, non_sat, total_mi]
+  total_mi:
+    kind: metric
+    term: "Total MI (SAT card)"
+    aliases: [total mi]
+    definition: >-
+      Every installed meter, including replacement installs, whatever its installation date. It is the denominator of
+      '% SAT vs MI' on the SAT card.
+    source: gmr
+    domain: wfm
+    related: [eligible_mi, sat_percentage]
+  sat_percentage:
+    kind: metric
+    term: "SAT % (SAT vs MI, SAT vs eligible)"
+    aliases: [sat percentage, sat %, sat percent, percentage sat, sat vs mi, sat vs eligible, sat completion]
+    definition: >-
+      % SAT vs MI = meters in a SAT batch / Total MI x 100. % SAT vs eligible = meters in a SAT batch / eligible MI x 100;
+      it can exceed 100% because SAT-done meters are counted whatever their installation date.
+    source: gmr
+    domain: wfm
+    ask: SAT percentage
+    related: [sat, eligible_mi, total_mi]
+  non_sat:
+    kind: metric
+    term: "Non-SAT meters"
+    aliases: [non sat, non-sat, nonsat, non sat meters, non-sat meters, sat pending, pending sat]
+    definition: >-
+      Eligible meters (installed on or before the project's SAT cutoff) that are not in any SAT batch yet. The non-SAT
+      ageing card groups them by days since installation in 30-day bands.
+    source: gmr
+    domain: wfm
+    ask: non SAT meters ageing
+    related: [sat, eligible_mi]
+  lumpsum:
+    kind: concept
+    term: "Lumpsum payment"
+    aliases: [lumpsum, lump sum, lumpsum payment, lump sum payment, lumpsum invoice, lumpsum billing]
+    definition: >-
+      A one-time payment per meter, invoiced per SAT batch after the batch's SAT. Lumpsum invoiced % = lumpsum-invoiced
+      meters / meters SAT-done.
+    source: gmr
+    domain: wfm
+    ask: lumpsum invoiced
+    related: [pmpm, sat, receivables]
+  pmpm:
+    kind: concept
+    term: "PMPM (Per Meter Per Month)"
+    aliases: [pmpm, per meter per month, pmpm billing, pmpm payment, pmpm invoice, p m p m]
+    definition: >-
+      A recurring monthly payment per meter that starts after the meter's SAT and is invoiced per SAT batch. PMPM
+      invoiced % = PMPM-invoiced meters / meters SAT-done.
+    source: gmr
+    domain: wfm
+    ask: PMPM invoiced
+    related: [lumpsum, sat, revenue_not_realized]
+  receivables:
+    kind: metric
+    term: "Receivables"
+    aliases: [receivables, receivable, outstanding receivables]
+    definition: >-
+      Money invoiced but not yet received, in crore rupees, per project and payment stream. Outstanding = invoiced -
+      realised. Within timeline = unpaid but not yet due. Overdue = invoiced - realised - within timeline.
+    source: gmr
+    domain: wfm
+    ask: receivables overdue
+    related: [lumpsum, pmpm]
+  revenue_not_realized:
+    kind: metric
+    term: "Revenue not realised"
+    aliases: [revenue not realised, revenue not realized, revenue not realised ageing, revenue not realized ageing]
+    definition: >-
+      Meters whose SAT is done but whose batch has no PMPM collection date yet -- revenue that has not come in -- aged
+      from the SAT date.
+    source: gmr
+    domain: wfm
+    related: [pmpm, receivables]
+
+  # ---------------------------------------------------------------- stock and supply
+  di_date:
+    kind: concept
+    term: "DI date (delivery / intake date)"
+    aliases: [di date, di, delivery date, intake date, di dates]
+    definition: "The date a meter was received into GMR stock. Unused-stock age is counted from it."
+    source: gmr
+    domain: wfm
+    related: [unutilized_stock]
+  utilization_rate:
+    kind: metric
+    term: "Utilization rate (supply)"
+    aliases: [utilization rate, utilisation rate, supply utilization, supply utilisation, supply utilization rate,
+              supply utilisation rate, stock utilization]
+    definition: "Meters installed so far / meters received into stock so far x 100 (both cumulative)."
+    source: gmr
+    domain: wfm
+    ask: supply utilization rate
+    related: [remaining_stock, unutilized_stock]
+  remaining_stock:
+    kind: metric
+    term: "Remaining stock"
+    aliases: [remaining stock, stock remaining, balance stock]
+    definition: "Meters received into stock minus meters consumed (installed with a stock record, or scrapped)."
+    source: gmr
+    domain: wfm
+    related: [utilization_rate, stock_cover]
+  unutilized_stock:
+    kind: metric
+    term: "Unutilised stock"
+    aliases: [unutilized stock, unutilised stock, unused stock, idle stock]
+    definition: "Meters received but never installed or scrapped; their age is the days since the DI (delivery) date."
+    source: gmr
+    domain: wfm
+    related: [di_date, remaining_stock]
+  stock_cover:
+    kind: metric
+    term: "Stock cover (days)"
+    aliases: [stock cover, days of stock, stock cover days]
+    definition: >-
+      How many days the remaining stock will last = remaining stock / average meters leaving stock per day (by default
+      over the last 6 months).
+    source: gmr
+    domain: wfm
+    related: [remaining_stock]
+  journey_time:
+    kind: metric
+    term: "Meter journey time"
+    aliases: [journey time, meter journey, meter journey time, journey days]
+    definition: >-
+      The average days a meter spends between hand-offs: delivery (DI) -> agency -> supervisor -> technician ->
+      installed -> SAT -> PMPM collected.
+    source: gmr
+    domain: wfm
+    related: [current_stage, di_date]
+  current_stage:
+    kind: concept
+    term: "Meter current stage"
+    aliases: [current stage, meter current stage, meters current stage]
+    definition: >-
+      Where a meter whose revenue is not yet realised sits now: in inventory, with an agency, a supervisor or a technician,
+      installed with SAT pending, or SAT done with revenue pending.
+    source: gmr
+    domain: wfm
+    related: [journey_time, revenue_not_realized]
+
+  # ---------------------------------------------------------------- defects and replacements
+  defective_meter:
+    kind: concept
+    term: "Defective meter"
+    aliases: [defective meter, defective meters, faulty meter, faulty meters, burnt meter, burnt meters]
+    definition: >-
+      The old meter taken out in a completed replacement complaint, typed Meter Faulty, Meter Burnt or Others (Others
+      includes swaps for load enhancement / reduction).
+    source: gmr
+    domain: wfm
+    ask: defective meters
+    related: [replacement_install, defect_rate]
+  replacement_install:
+    kind: concept
+    term: "Replacement install"
+    aliases: [replacement install, replacement installs, replacement installation, replacement meter, meter replacement,
+              sm to sm replacement, sm to sm]
+    definition: >-
+      A new meter fitted in place of a defective one. It is left out of MI progress, productivity and the defect-rate
+      base, but counted in stock, SAT and non-SAT.
+    source: gmr
+    domain: wfm
+    related: [defective_meter, mi_progress]
+  defect_rate:
+    kind: metric
+    term: "Defect rate"
+    aliases: [defect rate, defect %, defect percentage, failure rate of meters]
+    definition: >-
+      Meter Faulty replacements / installed meters (not counting replacement installs) x 100, per OEM. Burnt meters and
+      'Others' are not in the numerator.
+    source: gmr
+    domain: wfm
+    ask: defect rate by OEM
+    related: [defective_meter, oem]
+
+  # ---------------------------------------------------------------- O&M and productivity
+  om:
+    kind: concept
+    term: "O&M (Operation and Maintenance)"
+    aliases: [o&m, o and m, om, operation and maintenance, operations and maintenance, o&m tickets, om tickets]
+    definition: >-
+      The upkeep of installed meters: consumer and system complaints (tickets) are raised -- from the 1912 helpline, raised
+      automatically, or entered manually -- assigned to technicians, worked, escalated to the discom when needed, and
+      closed. O&M cards track open tickets and their age, closures and technician productivity.
+    source: gmr
+    domain: wfm
+    ask: open tickets
+    related: [never_comm, om_productivity, discom_escalation]
+  never_comm:
+    kind: concept
+    term: "Never Comm / Not in Communication"
+    aliases: [never comm, never communicated, non comm, non-comm, noncomm, not in communication, meter not in communication,
+              never comm and non comm, communication failure]
+    definition: >-
+      Two O&M ticket types for meters whose data does not reach the head-end system: Never Comm = the meter has never
+      communicated since installation; Not in Communication = it used to communicate and has stopped.
+    source: gmr+standard
+    domain: wfm
+    ask: non comm tickets
+    related: [om, hes]
+  discom_escalation:
+    kind: concept
+    term: "Escalation to discom"
+    aliases: [discom escalation, escalated to discom, escalation to discom, discom escalations]
+    definition: >-
+      An O&M ticket the field team escalates to the discom for a decision; the discom then approves or rejects it. The
+      cards show tickets waiting on a discom decision and how long the discom took to decide.
+    source: gmr
+    domain: wfm
+    related: [om]
+  technician_day:
+    kind: concept
+    term: "Technician-day"
+    aliases: [technician day, technician-day, technician days, technician-days]
+    definition: "One technician working on one day. Productivity per team = work done / technician-days."
+    source: gmr
+    domain: wfm
+    related: [mi_productivity, om_productivity]
+  mi_productivity:
+    kind: metric
+    term: "MI productivity (productivity per team)"
+    aliases: [mi productivity, productivity per team, installation productivity, technician productivity]
+    definition: >-
+      Meters installed / technician-days -- how many meters one technician installs in a working day on average.
+      'Productivity' on its own means this one; O&M productivity is separate.
+    source: gmr
+    domain: wfm
+    ask: MI productivity
+    related: [technician_day, om_productivity]
+  om_productivity:
+    kind: metric
+    term: "O&M productivity"
+    aliases: [o&m productivity, om productivity, o and m productivity]
+    definition: "Complaints closed (QC and non-QC, by work completion) / technician-days of O&M technicians."
+    source: gmr
+    domain: wfm
+    related: [technician_day, mi_productivity, om]
+
+  # ---------------------------------------------------------------- consumer-to-feeder mapping audit (MDM)
+  mapping_audit:
+    kind: concept
+    term: "Mapping audit (feeder auto-indexing)"
+    aliases: [mapping audit, auto indexing, auto-indexing, autoindexing, feeder auto indexing, feeder auto-indexing,
+              feeder mapping, consumer feeder mapping, consumer to feeder mapping, feeder tagging, consumer indexing]
+    definition: >-
+      A check of whether each consumer is tagged to the right feeder, using outage evidence: if a consumer's meter went
+      dark exactly when a feeder went dark (while other feeders at the substation stayed on), the consumer is on that
+      feeder. Each consumer gets a verdict -- Confirmed, Reassign, Review or No data.
+    source: gmr
+    domain: mdm
+    ask: mapping audit
+    related: [mapping_verdicts, mapping_accuracy, mi_ci]
+  mapping_verdicts:
+    kind: concept
+    term: "Mapping audit verdicts"
+    aliases: [confirmed reassign review no data, confirmed reassign review and no data, mapping verdicts,
+              mapping audit verdicts, auto indexing status, auto-indexing status]
+    definition: >-
+      Confirmed = the consumer's declared feeder matches the outage evidence. Reassign = the evidence points to a
+      different feeder, so the consumer should be re-tagged. Review = evidence exists but is inconclusive and needs a
+      manual check. No data = the consumer was never seen in any feeder's outage window, so there is no evidence.
+    source: gmr
+    domain: mdm
+    related: [mapping_audit]
+  mi_ci:
+    kind: concept
+    term: "MI and CI (mapping audit)"
+    aliases: [mi and ci, mi ci, mi vs ci, ci, mi and ci in mapping audit, mi and ci in the mapping audit]
+    definition: >-
+      Per feeder in the mapping audit: MI = consumers declared (tagged) to the feeder in the meter records; CI =
+      consumers indexed to it in the field indexing register. Here MI does not mean meter installation.
+    source: gmr
+    domain: mdm
+    related: [mapping_audit, mi]
+  outage_match:
+    kind: concept
+    term: "Outage match (mapping audit)"
+    aliases: [outage match, outage matches, dark of seen]
+    definition: >-
+      For a consumer and a feeder: of that feeder's own outage windows (when it went dark while the other feeders at the
+      substation stayed on), how many the consumer also went dark in -- for example 3 of 3 is strong evidence the
+      consumer is on that feeder. The declared feeder's match against the best feeder's match decides Confirmed or
+      Reassign. It has nothing to do with complaints.
+    source: gmr
+    domain: mdm
+    related: [mapping_audit, mapping_verdicts]
+  index_vs_ai_feeder:
+    kind: concept
+    term: "Index-based vs AI-based feeder"
+    aliases: [index based feeder, ai based feeder, index based and ai based feeder, ai based and index based feeder,
+              difference between index based and ai based feeder, index based vs ai based feeder,
+              index-based feeder, ai-based feeder]
+    definition: >-
+      Index-based feeder = the feeder the consumer is tagged to in the records. AI-based feeder = the feeder the outage
+      evidence says is correct: the same one when Confirmed, the new one when Reassign, none yet when Review or No data.
+    source: gmr
+    domain: mdm
+    related: [mapping_audit, mapping_verdicts]
+  reassign_in_out:
+    kind: metric  # 'What is reassign in and reassign out?' is a verified DATA example (the counts)
+    term: "Reassign in / reassign out"
+    aliases: [reassign in and reassign out, reassign in, reassign out, reassign in out, reassign in and out]
+    definition: >-
+      Per feeder: reassign out = its declared consumers that the evidence moves to another feeder; reassign in =
+      consumers of other feeders that the evidence moves to it. They are the same reassignments counted at each end, so
+      the totals are equal -- never add them.
+    source: gmr
+    domain: mdm
+    related: [mapping_verdicts]
+  feeder_confidence:
+    kind: metric
+    term: "Feeder confidence"
+    aliases: [feeder confidence]
+    definition: >-
+      Per feeder: (Confirmed + Reassign out) / consumers declared to it x 100 -- the share of its consumers the audit
+      could decide. It measures coverage, not whether the tagging was correct.
+    source: gmr
+    domain: mdm
+    related: [mapping_accuracy, mapping_verdicts]
+  mapping_accuracy:
+    kind: metric
+    term: "Mapping accuracy"
+    aliases: [mapping accuracy, auto indexing accuracy, feeder mapping accuracy]
+    definition: >-
+      (Confirmed + Reassign) / consumers audited x 100, target 95% -- the share of consumers whose correct feeder is now
+      known. Pending verification = (Review + No data) / audited, target under 5%. System-index accuracy = Confirmed /
+      (Confirmed + Reassign): how often the existing tag was right.
+    source: gmr
+    domain: mdm
+    related: [mapping_audit, mapping_verdicts]
+
+  # ---------------------------------------------------------------- power quality, loading, reliability, losses (MDM)
+  vdi:
+    kind: metric
+    term: "VDI (Voltage Deviation Index)"
+    aliases: [vdi, voltage deviation index, voltage deviation]
+    definition: >-
+      How far a meter's voltage sits from nominal (230 V; 63.5 V for PT-metered feeder / HT meters), as a %, averaged
+      over its live half-hours. Good <= 2%, Moderate <= 5%, Poor > 5%.
+    source: gmr
+    domain: mdm
+    related: [vfi, vui, voltage_drop]
+  vfi:
+    kind: metric
+    term: "VFI (Voltage Fluctuation Index)"
+    aliases: [vfi, voltage fluctuation index, voltage fluctuation]
+    definition: >-
+      How much each phase's voltage swings around its own daily average, as a %, averaged over the month. Stable < 2%,
+      Moderate < 5%, Unstable >= 5%.
+    source: gmr
+    domain: mdm
+    related: [vdi, vui]
+  vui:
+    kind: metric
+    term: "VUI (Voltage Unbalance Index)"
+    aliases: [vui, voltage unbalance index, voltage unbalance]
+    definition: >-
+      For three-phase meters: the worst phase voltage's deviation from the average of the three phases, as a %, per
+      half-hour, averaged. Good <= 2%, Moderate 2-3%, Poor > 3%. Single-phase meters have none.
+    source: gmr
+    domain: mdm
+    related: [phase_imbalance, current_unbalance, vdi]
+  voltage_drop:
+    kind: metric
+    term: "Voltage drop"
+    aliases: [voltage drop, voltage drops, under voltage, undervoltage]
+    definition: >-
+      In each half-hour when the voltage is below 0.9 x nominal (207 V), how many volts below that floor it fell. Status
+      from the deepest drop: Mild < 5 V, Moderate < 15 V, Severe >= 15 V.
+    source: gmr
+    domain: mdm
+    related: [vdi, low_voltage_pockets]
+  low_voltage_pockets:
+    kind: metric
+    term: "Low-voltage pockets"
+    aliases: [low voltage pockets, low voltage pocket, low-voltage pockets]
+    definition: >-
+      Meters whose voltage stayed in a low band on at least half their readings for 4 or more days in a row: Critical
+      < 150 V, Poor 150-180 V, Average 180-200 V.
+    source: gmr
+    domain: mdm
+    related: [voltage_drop]
+  current_unbalance:
+    kind: metric
+    term: "Current unbalance"
+    aliases: [current unbalance, current imbalance, meter current unbalance]
+    definition: >-
+      For three-phase meters: the worst phase current's deviation from the average of the three phase currents, as a %,
+      averaged over valid half-hours. Good < 3%, Moderate < 5%, Elevated < 10%, Poor >= 10%. Usually caused by
+      single-phase loads crowded on one phase.
+    source: gmr
+    domain: mdm
+    related: [phase_imbalance, vui]
+  dt_loading:
+    kind: metric
+    term: "% DT loading"
+    aliases: [dt loading, dtr loading, transformer loading, "% dt loading", dt load]
+    definition: >-
+      Each half-hour's DT load (kVA) as a % of the transformer's kVA rating. Under 55% = underloaded, 55-85% = optimal,
+      85% and above = overload risk. % DT peak loading is different: the month's maximum demand as a % of the rating.
+    source: gmr
+    domain: mdm
+    ask: dt loading
+    related: [dtr, dt_peak_loading, kva]
+  dt_peak_loading:
+    kind: metric
+    term: "% DT peak loading"
+    aliases: [dt peak loading, "% dt peak loading", peak dt loading, dtr peak loading]
+    definition: >-
+      The DT's maximum demand in the month as a % of its kVA rating. Bands: above 100% and 90-100% (both overloaded),
+      under 20% underloaded, otherwise normal. It reads higher than % DT loading, which averages each half-hour's
+      energy.
+    source: gmr
+    domain: mdm
+    related: [dt_loading]
+  load_violation:
+    kind: metric
+    term: "Load violation"
+    aliases: [load violation, load violations, consumers with load violation]
+    definition: >-
+      A consumer whose maximum demand in the month is above their sanctioned load (load % = maximum demand / sanctioned
+      load x 100, above 100%). The card shows them as a % of consumers that have both a sanctioned load and a demand
+      reading.
+    source: gmr
+    domain: mdm
+    related: [maximum_demand, sanctioned_load]
+  low_pf:
+    kind: metric
+    term: "Low power factor (Low PF)"
+    aliases: [low pf, low power factor, low power factor meters]
+    definition: >-
+      The Low Power Factor card flags DT and feeder meters whose readings fall below power factor 0.9 on 20% or more of
+      their readings for 3 or more observed days, graded Critical / Poor / Average / Borderline.
+    source: gmr
+    domain: mdm
+    ask: low power factor meters
+    related: [power_factor]
+  saidi_saifi:
+    kind: metric
+    term: "SAIDI / SAIFI (reliability indices)"
+    aliases: [saidi, saifi, saidi saifi, saidi and saifi, saifi and saidi, reliability indices, reliability index]
+    definition: >-
+      SAIDI (System Average Interruption Duration Index) = outage minutes per consumer served in the month. SAIFI (System
+      Average Interruption Frequency Index) = interruptions per consumer served. Lower is better for both. Here both
+      include momentary outages.
+    source: gmr+standard
+    domain: mdm
+    ask: SAIDI SAIFI
+    related: [caidi_caifi_maifi]
+  caidi_caifi_maifi:
+    kind: metric
+    term: "CAIDI / CAIFI / MAIFI"
+    aliases: [caidi, caifi, maifi]
+    definition: >-
+      CAIDI = minutes per interruption (SAIDI / SAIFI). CAIFI = interruptions per consumer actually affected. MAIFI =
+      momentary (under 5 minutes) interruptions per consumer served.
+    source: gmr+standard
+    domain: mdm
+    related: [saidi_saifi]
+  feeder_loss:
+    kind: metric
+    term: "Feeder loss % / LT loss %"
+    aliases: [feeder loss, feeder losses, feeder loss %, lt loss, lt losses, lt loss %, energy loss, line loss, energy gap]
+    definition: >-
+      Feeder loss % = (energy fed into the feeder - energy recorded at its mapped consumers) / energy fed in x 100. LT
+      loss % is the same one level down: a DT's input vs its consumers. The difference in kWh is the energy gap. This is
+      energy-based; it is not the same as AT&C loss, which also counts billing and collection.
+    source: gmr+standard
+    domain: mdm
+    ask: feeder loss
+    related: [atc_loss, mapping_audit]
+  atc_loss:
+    kind: metric
+    term: "AT&C loss (Aggregate Technical & Commercial loss)"
+    aliases: [at&c, at&c loss, at and c loss, atc loss, aggregate technical and commercial loss, aggregate technical and
+              commercial losses]
+    definition: >-
+      The standard power-sector loss measure: the share of energy put into the network that is not paid for = 1 - (billing
+      efficiency x collection efficiency), so it includes technical losses, theft and unpaid bills. The dashboard's
+      feeder / LT loss cards measure only the energy part (input vs consumers' recorded energy), not billing or
+      collection.
+    source: standard
+    related: [feeder_loss]
+  theft_suspect:
+    kind: metric
+    term: "Theft suspect flag"
+    aliases: [theft suspect, theft suspects, theft suspect flag, theft suspect meters]
+    definition: >-
+      A meter flagged on the Theft Analysis card for an evening-heavy or night-zero consumption pattern on 10 or more
+      days -- a reason to inspect, not proof of theft.
+    source: gmr
+    domain: mdm
+    related: [tamper_alert, load_diversion]
+  load_diversion:
+    kind: metric
+    term: "Load diversion (theft / low utilisation factor)"
+    aliases: [load diversion, utilisation factor, utilization factor]
+    definition: >-
+      Consumers flagged for a low utilisation factor: the energy they recorded is far below what their maximum demand
+      implies, which can point to part of the load bypassing the meter.
+    source: gmr
+    domain: mdm
+    related: [theft_suspect, maximum_demand]
+  tamper_alert:
+    kind: concept
+    term: "Tamper alert"
+    aliases: [tamper, tampers, tamper alert, tamper alerts, meter tamper, tampering, tamper event, tamper events]
+    definition: >-
+      One tamper episode logged by the meter itself -- for example an external magnet, cover opened, CT bypass, neutral
+      missing or the communication module removed. Repeats within 15 minutes are one episode, and episodes during a
+      supply fault (30% or more of the DT's meters off) or in the week after installation are set aside. An alert is a
+      reason to inspect, not proof of theft.
+    source: gmr
+    domain: mdm
+    related: [meter_events, theft_suspect]

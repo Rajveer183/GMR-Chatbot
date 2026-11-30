@@ -31,7 +31,7 @@ def after_understand(state: AgentState) -> Literal["controller", "explain", "rep
         return "explain"
     if route in ("chitchat", "out_of_scope"):
         return "reply"
-    return "__end__"  # busy: understand_node already wrote the "AI busy" answer
+    return "__end__"  # busy / answered (glossary): understand_node already wrote the answer
 
 
 def after_controller(state: AgentState) -> Literal["validate", "answer", "give_up", "step_limit", "__end__"]:
