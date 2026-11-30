@@ -1,23 +1,33 @@
-"""Entity-check problems whose fix is mechanical, applied by code before the check runs.
+"""SQL problems whose fix is mechanical, applied by code before the SQL guard and the entity check.
 
-Each fix here mirrors one entity-check rule exactly (same trigger, same edit the repair hint asks for), so the
-check then passes and no repair round (~7,600 tokens, one more LLM call) is spent. Anything the code cannot place
-with certainty is left as it was: the check still flags it and the repair runs as before.
+Each fix mirrors one rule exactly -- same trigger, same edit the repair hint asks for -- so the check then passes
+and no repair round (~7,600 tokens and one more LLM call) is spent. Anything the code cannot place with certainty
+is left as it was: the check still flags it and the repair runs as before. No prompt text changes.
 
   * blank area in technical-card rankings (entity_check._technical_problems): 'which circle / zone ... highest'
-    on a hes_gold technical card ranks the blank area too. 41 repair rounds in November 2026. Adds
+    on a hes_gold technical card ranks the blank area too (41 repair rounds in November 2026). Adds
     <col> IS NOT NULL to the WHERE of the SELECT that groups by it.
+  * UNION leg without the column (SQL guard 'could not be resolved'): dim_meter UNION ALL dim_meter_replaced with
+    consumer_id / sanctioned_load_kw in both legs -- the replaced-meter table has neither (7 rejections since
+    13 Nov). The leg whose table lacks the column selects CAST(NULL AS <type>) AS <col>, the type taken from the
+    leg that has it -- exactly what the repairs wrote.
+  * Low PF finding without the ageing rule (entity_check._card_problems_nov10): severity filter on
+    lpf2_low_power_factor_meters with no ageing_days >= 3. Added next to each WHERE severity filter.
+  * ROLLUP total labelled 'Unmapped' (entity_check.check): CASE WHEN col IS NULL ... 'Unmapped' with no
+    GROUPING(col) branch shows the grand total as an area and counts it twice. The branch
+    WHEN GROUPING(col) = 1 THEN 'Total' goes first, in a SELECT list whose own ROLLUP groups by the bare col.
 """
 
 from __future__ import annotations
 
 import re
 
-from gmr_agents.checks.entity_check import _TECHNICAL_TABLES
+from gmr_agents.checks.entity_check import _PF_CARD_WORDS_RE, _PF_THRESHOLD_RE, _TECHNICAL_TABLES
 
 _RANKING_RE = re.compile(r"\b(?:which|top|most|highest|lowest|worst|best)\b", re.I)
 _PLACE_COLUMNS = ("sub_division", "division", "circle", "zone")
 _GROUP_END_RE = re.compile(r"\b(?:having|order|limit|union|window)\b")
+_CLAUSE_RE = re.compile(r"\b(?:where|group|having|order|limit|union|window)\b")
 
 
 def _mask(text: str) -> str:
@@ -40,6 +50,21 @@ def _at_depth(pattern: str, masked: str, depth: list[int], lo: int, hi: int, lev
     return [m for m in re.finditer(pattern, masked[:hi]) if m.start() >= lo and depth[m.start()] == level]
 
 
+def _scope_start(depth: list[int], pos: int) -> int:
+    level, i = depth[pos], pos
+    while i > 0 and depth[i - 1] >= level:
+        i -= 1
+    return i
+
+
+def _owning_select(masked: str, depth: list[int], pos: int) -> re.Match | None:
+    """The SELECT whose clause holds pos (same bracket level, last one before it)."""
+    sels = _at_depth(r"\bselect\b", masked, depth, _scope_start(depth, pos), pos, depth[pos])
+    return sels[-1] if sels else None
+
+
+# --------------------------------------------------------------------------- blank area in rankings
+
 def blank_area_ranking(question: str, sql: str) -> str:
     low = sql.lower()
     if not any(re.search(rf"\bhes_gold\.{t}\b", low) for t in _TECHNICAL_TABLES):
@@ -56,9 +81,6 @@ def blank_area_ranking(question: str, sql: str) -> str:
         return sql  # more than one GROUP BY: which one ranks is a guess -- leave it to the repair
     g = groups[0]
     level = depth[g.start()]
-    scope = g.start()
-    while scope > 0 and depth[scope - 1] >= level:
-        scope -= 1
     end = g.end()
     while end < len(masked) and depth[end] >= level:
         end += 1
@@ -68,10 +90,10 @@ def blank_area_ranking(question: str, sql: str) -> str:
     if not ref:
         return sql
     ref_text = sql[g.end() + ref.start(1):g.end() + ref.end(1)]
-    selects = _at_depth(r"\bselect\b", masked, depth, scope, g.start(), level)
-    if not selects:
+    sel = _owning_select(masked, depth, g.start())
+    if not sel:
         return sql
-    wheres = _at_depth(r"\bwhere\b", masked, depth, selects[-1].end(), g.start(), level)
+    wheres = _at_depth(r"\bwhere\b", masked, depth, sel.end(), g.start(), level)
     if wheres:
         w = wheres[-1]
         cond = sql[w.end():g.start()].strip()
@@ -79,11 +101,160 @@ def blank_area_ranking(question: str, sql: str) -> str:
     return f"{sql[:g.start()].rstrip()} WHERE {ref_text} IS NOT NULL {sql[g.start():]}"
 
 
-def fix(question: str, sql: str) -> str:
-    """The SQL with every mechanical entity-check fix applied (unchanged when none applies)."""
+# --------------------------------------------------------------------------- UNION leg without the column
+
+def _split_top(masked: str, depth: list[int], lo: int, hi: int) -> list[tuple[int, int]]:
+    """[lo, hi) cut at its own-level commas -> (start, end) spans, whitespace trimmed."""
+    level, spans, start = depth[lo] if lo < len(depth) else 0, [], lo
+    for i in range(lo, hi):
+        if masked[i] == "," and depth[i] == level:
+            spans.append((start, i))
+            start = i + 1
+    spans.append((start, hi))
+    out = []
+    for a, b in spans:
+        while a < b and masked[a].isspace():
+            a += 1
+        while b > a and masked[b - 1].isspace():
+            b -= 1
+        out.append((a, b))
+    return out
+
+
+def _leg(masked: str, depth: list[int], lo: int, hi: int, catalog) -> dict | None:
+    sel = next((m for m in re.finditer(r"\bselect\b", masked[:hi]) if m.start() >= lo and depth[m.start()] == 0), None)
+    if not sel or masked[lo:sel.start()].strip():
+        return None
+    frm = next((m for m in re.finditer(r"\bfrom\b", masked[:hi]) if m.start() > sel.end() and depth[m.start()] == 0), None)
+    if not frm:
+        return None
+    stop = next((m.start() for m in _CLAUSE_RE.finditer(masked[:hi]) if m.start() > frm.end() and depth[m.start()] == 0), hi)
+    src = re.fullmatch(r"\s*\w+\.(\w+)(?:\s+(?:as\s+)?(?!(?:join|cross|inner|left|right|full)\b)\w+)?\s*", masked[frm.end():stop])
+    table = catalog.get_table(src.group(1)) if src and catalog is not None else None
+    if table is None:
+        return None
+    first = masked[sel.end():frm.start()]
+    if re.match(r"\s*(?:distinct|all)\b", first):
+        return None
+    items = []
+    for a, b in _split_top(masked, depth, sel.end(), frm.start()):
+        text = masked[a:b]
+        bare = re.fullmatch(r"(?:\w+\.)?(\w+)(?:\s+as\s+(\w+))?", text)
+        if bare and (not bare.group(2) or bare.group(2) == bare.group(1)):
+            items.append({"span": (a, b), "name": bare.group(1), "bare": True})
+        else:
+            alias = re.search(r"(?:\bas\s+|\s)(\w+)$", text)
+            items.append({"span": (a, b), "name": alias.group(1) if alias else None, "bare": False})
+    return {"lo": lo, "hi": hi, "items": items, "columns": {c.column_name.lower(): c.sql_type for c in table.columns}}
+
+
+def union_missing_columns(sql: str, catalog) -> str:
+    masked = _mask(sql)
+    if "union" not in masked or catalog is None:
+        return sql
+    depth = _depths(masked)
+    cuts = [m for m in re.finditer(r"\bunion(?:\s+all|\s+distinct)?\b", masked) if depth[m.start()] == 0]
+    if not cuts:
+        return sql
+    bounds, start = [], 0
+    for m in cuts:
+        bounds.append((start, m.start()))
+        start = m.end()
+    bounds.append((start, len(masked)))
+    legs = [_leg(masked, depth, lo, hi, catalog) for lo, hi in bounds]
+    if any(leg is None for leg in legs) or len({len(leg["items"]) for leg in legs}) != 1:
+        return sql
+    edits = []
+    for leg in legs:
+        for i, item in enumerate(leg["items"]):
+            name = item["name"]
+            if not item["bare"] or name in leg["columns"]:
+                continue
+            donor = next((o["columns"][name] for o in legs if o is not leg and o["items"][i]["bare"]
+                          and o["items"][i]["name"] == name and name in o["columns"]), None)
+            a, b = item["span"]
+            rest = masked[leg["lo"]:a] + " " + masked[b:leg["hi"]]
+            if not donor or re.search(rf"\b{name}\b", rest):
+                return sql  # used elsewhere in the leg (WHERE / ORDER BY) or no typed source: leave it
+            edits.append((a, b, f"CAST(NULL AS {donor}) AS {name}"))
+    for a, b, text in sorted(edits, reverse=True):
+        sql = sql[:a] + text + sql[b:]
+    return sql
+
+
+# --------------------------------------------------------------------------- Low PF ageing rule
+
+_SEVERITY_FILTER_RE = re.compile(r"(?<![\w.])((?:\w+\.)?)severity\s*(?:not\s+in\s*\([^()]*\)|in\s*\([^()]*\)|=\s*'[^']*')")
+
+
+def lpf_ageing(question: str, sql: str) -> str:
+    low = sql.lower()
+    if not re.search(r"\blpf2_low_power_factor_meters\b", low) or re.search(r"\blpf2_low_power_factor\b(?!_)", low):
+        return sql
+    if re.search(r"\bageing_days\s*>=?\s*[1-9]|\bageing_bucket\b", low) or re.search(r"\bmeter_no\s*=\s*'", low):
+        return sql
+    if _PF_THRESHOLD_RE.search(question) and not _PF_CARD_WORDS_RE.search(question):
+        return sql  # a stated PF threshold is its own filter -- that rule asks to drop the card flag instead
+    masked = _mask(sql)
+    found = list(_SEVERITY_FILTER_RE.finditer(masked))
+    if not found or re.search(r"\bcase\b(?:(?!\bend\b).)*\bseverity\b", masked, re.S) \
+            or re.search(r"\bfilter\s*\(\s*where\b[^)]*\bseverity\b", masked):
+        return sql
+    for m in found:
+        if not re.search(r"\b(?:where|and)\s*$", masked[:m.start()]):
+            return sql  # not a plain WHERE / AND filter: leave it to the repair
+    for m in reversed(found):
+        pred = sql[m.start():m.end()]
+        sql = f"{sql[:m.start()]}({pred} AND {sql[m.start(1):m.end(1)]}ageing_days >= 3){sql[m.end():]}"
+    return sql
+
+
+# --------------------------------------------------------------------------- ROLLUP total labelled 'Unmapped'
+
+_UNMAPPED_CASE_RE = re.compile(r"\bcase\s+when\s+((?:\w+\.)?(\w+))\s+is\s+null(?:(?!\bend\b).)*?'unmapped'", re.S)
+
+
+def rollup_unmapped_total(sql: str) -> str:
+    masked = _mask(sql)          # structure (brackets inside literals blanked)
+    low = sql.lower()            # labels ('unmapped' / 'total') -- same positions
+    if not re.search(r"\brollup\b|\bgrouping\s+sets\b|\bcube\b", masked):
+        return sql
+    depth = _depths(masked)
+    inserts = []
+    for m in _UNMAPPED_CASE_RE.finditer(low):
+        col = m.group(2)
+        if re.search(rf"case\s+when\s+grouping\s*\(\s*(?:\w+\.)?{col}\s*\)\s*=\s*1\s+then\s+'total'", low):
+            continue
+        sel = _owning_select(masked, depth, m.start())
+        if not sel:
+            continue
+        level = depth[m.start()]
+        if any(depth[f.start()] == level for f in re.finditer(r"\bfrom\b", masked[:m.start()]) if f.start() > sel.end()):
+            continue  # not in that SELECT's own list
+        grp = next((g for g in re.finditer(r"\bgroup\s+by\s+(?:rollup|cube)\s*\(", masked)
+                    if g.start() > m.start() and depth[g.start()] == level), None)
+        if not grp:
+            continue
+        close = grp.end()
+        while close < len(masked) and depth[close] > level:
+            close += 1
+        args = [masked[a:b] for a, b in _split_top(masked, depth, grp.end(), close)]
+        if not any(re.fullmatch(rf"(?:\w+\.)?{col}", a) for a in args):
+            continue  # ROLLUP over an expression: GROUPING(col) would not be a grouping argument
+        inserts.append((m.start() + 4, f" WHEN GROUPING({sql[m.start(1):m.end(1)]}) = 1 THEN 'Total'"))
+    for pos, text in sorted(inserts, reverse=True):
+        sql = sql[:pos] + text + sql[pos:]
+    return sql
+
+
+def fix(question: str, sql: str, catalog=None) -> str:
+    """The SQL with every mechanical fix applied (unchanged when none applies). Never raises."""
     if not sql:
         return sql
-    try:
-        return blank_area_ranking(question or "", sql)
-    except Exception:
-        return sql
+    for step in (lambda s: blank_area_ranking(question or "", s), lambda s: union_missing_columns(s, catalog),
+                 lambda s: lpf_ageing(question or "", s), rollup_unmapped_total):
+        try:
+            sql = step(sql)
+        except Exception:
+            pass
+    return sql

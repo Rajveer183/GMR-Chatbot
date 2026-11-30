@@ -366,16 +366,16 @@ def validate_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         return {"last_error": None, "step_count": _tick(state),
                 "validated": {"key": key, "tool": "calculator", "sql": f"calculator: {expr}", "reuse": False}}
     sql = str((call.get("args") or {}).get("sql") or "") if isinstance(call.get("args"), dict) else ""
-    fixed = sql_autofix.fix(triage["question"], serial_lookup.fix(sql))
+    catalog = get_catalog("all" if triage.get("cross_domain") else triage["domain"])
+    fixed = sql_autofix.fix(triage["question"], serial_lookup.fix(sql), catalog)
     if fixed != sql:
         # A meter serial filtered on consumer_id (digits only) can never match: meter_no by code, before the guard.
-        # Mechanical entity-check fixes (sql_autofix) also by code: the check then passes, no repair round.
-        call ={**call, "args": {**call["args"], "sql": fixed}}
+        # Mechanical guard / entity-check fixes (sql_autofix) also by code: the checks then pass, no repair round.
+        call = {**call, "args": {**call["args"], "sql": fixed}}
         sql = fixed
 
     # Plumbing (tools/calling.py): parse -> allowlist lookup -> Pydantic args -> the tool's
     # own validator (run_sql: the SQL guard). Any failure comes back as a structured result.
-    catalog = get_catalog("all" if triage.get("cross_domain") else triage["domain"])
     ctx.tool_ctx = registry.SqlToolContext(catalog=catalog)
     prepared = calling.prepare({"tool": call.get("tool"), "args": call.get("args")}, registry.TOOLS, ctx.tool_ctx)
     if isinstance(prepared, calling.ToolOutcome):
