@@ -403,6 +403,8 @@ def _om_problems(question: str, low: str, asked: str | None = None) -> list[str]
 
 _MAPPING_TABLES = ("mapping_audit_summary", "mapping_audit_feeder", "mapping_audit", "mapping_audit_candidates",
                    "mapping_audit_evidence")
+# HES tables outside _TECHNICAL_TABLES whose 'last month' is set by their own month rules, not the calendar.
+_OWN_MONTH_HES_TABLES = ("dt_load_profile", *_MAPPING_TABLES)
 _MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august",
                                        "september", "october", "november", "december"), 1)}
 
@@ -1822,7 +1824,12 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
         this_month = _ist_today().replace(day=1).isoformat()
         prev_month = (_ist_today().replace(day=1) - _dt.timedelta(days=1)).strftime("%Y-%m")
         pinned = re.findall(r"'(\d{4}-\d{2})-\d{2}'", low)
-        hes = any(re.search(rf"\bhes_gold\.{t}\b", low) for t in _TECHNICAL_TABLES) or "hes_silver." in low
+        # HES tables keep their own 'last month' (never counted back from today): the technical cards, the DT load
+        # profile (the data month before the default month) and the mapping audit (the audit month before the
+        # latest -- _mapping_problems). 30 Nov audit: June / July pins on dt_load_profile and mapping_audit_summary
+        # were sent back for October here, and the answers said 'no data for last month'.
+        hes = any(re.search(rf"\bhes_gold\.{t}\b", low) for t in (*_TECHNICAL_TABLES, *_OWN_MONTH_HES_TABLES)) \
+            or "hes_silver." in low
         if f"'{this_month}'" in low and "interval '1 month'" not in low:
             problems.append(f"'last month' is the previous calendar month -- {this_month} is the current month's first "
                             "day; use period_start >= (date_trunc('month', CURRENT_DATE) - INTERVAL '1 month')::date "
