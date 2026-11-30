@@ -1015,7 +1015,11 @@ def _mapping_problems(question: str, sql_texts: list[str]) -> list[str]:
                             "UPPER(feeder_name) LIKE '%METHAPAR%' and list one row per feeder_code")
         # Athena rejects ORDER BY GROUPING(x) when a SELECT alias is also named x. Live 27 Oct: 'auto indexing
         # concluded percentage zone wise in Kashi' failed with 'Invalid reference to output of SELECT clause'.
-        for col in set(re.findall(r"grouping\s*\(\s*(\w+)\s*\)", low)):
+        # Only with ORDER BY GROUPING(col) (bare): the label alone runs fine (checked on Athena 30 Nov), and a
+        # qualified GROUPING(t.col) is what planner._athena_grouping_qualify writes.
+        first_order = re.search(r"\border\s+by\b", low)
+        for col in {g.group(1) for g in re.finditer(r"\bgrouping\s*\(\s*(\w+)\s*\)", low)
+                    if first_order and g.start() > first_order.start()}:
             if re.search(rf"grouping\s*\(\s*{col}\s*\)[^,]*?\bend\s+as\s+{col}\b", low):
                 problems.append(f"Athena: the ROLLUP label must not be named {col} (alias it {col}_name) -- an alias "
                                 f"with the grouped column's name breaks GROUPING({col}) in ORDER BY")

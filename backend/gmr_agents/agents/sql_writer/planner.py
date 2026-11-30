@@ -350,6 +350,7 @@ def _clean_sql(raw: Any) -> str:
     text = _band_total_without_rollup(text)
     text = _athena_casts(text)
     text = _athena_rollup_alias(text)
+    text = _athena_grouping_qualify(text)
     text = _loss_tie_break(text)
     text = _total_first_limit(text.rstrip(";").strip())
     return text.rstrip(";").strip()
@@ -469,6 +470,61 @@ def _athena_rollup_alias(text: str) -> str:
             if re.search(rf"\b{col}_name\b", masked):
                 continue
             text = f"{text[:pos]}{col}_name{text[pos + len(col):]}"
+            changed = True
+            break
+        if not changed:
+            return text
+    return text
+
+
+_ORDER_GROUPING_RE = re.compile(r"\border\s+by\b[^;]*?\bgrouping\s*\(\s*(\w+)\s*\)")
+_CLAUSE_END_RE = re.compile(r"\b(?:where|group|having|order|limit|union|window)\b")
+
+
+def _blank_brackets(text: str) -> str:
+    """Every balanced (...) span blanked to spaces, positions kept."""
+    prev = None
+    while prev != text:
+        prev = text
+        text = re.sub(r"\([^()]*\)", lambda b: " " * len(b.group(0)), text)
+    return text
+
+
+def _athena_grouping_qualify(text: str) -> str:
+    """Athena rejects ORDER BY GROUPING(zone) whenever the same SELECT outputs a column named zone -- a bare
+    `zone`, `COALESCE(zone, 'Total') AS zone`, `IF(...) AS zone` alike ('Invalid reference to output of SELECT
+    clause from grouping() expression in ORDER BY'; checked on Athena 30 Nov). _athena_rollup_alias renames only a
+    CASE label and only when <col>_name is free; 8 such failures since 20 Nov reached the database or a repair
+    round. Qualifying the argument with the single FROM source -- GROUPING(t.zone) -- runs on Athena and leaves
+    every output column name as written. Joins / comma FROMs are left alone (the source would be a guess)."""
+    if not _ATHENA_SQL_RE.search(text) or _PG_SQL_RE.search(text):
+        return text
+    for _ in range(8):
+        masked = _mask_strings(text).lower()
+        changed = False
+        for m in _ORDER_GROUPING_RE.finditer(masked):
+            col = m.group(1)
+            head = _blank_brackets(masked[:m.start()])
+            sel = head.rfind("select")
+            if sel < 0:
+                continue
+            frm = re.search(r"\bfrom\b", head[sel:])
+            if not frm:
+                continue
+            items = [i.strip() for i in head[sel + 6:sel + frm.start()].split(",")]
+            if not any(re.fullmatch(rf"(?:distinct\s+)?(?:\w+\.)?{col}", i) or re.search(rf"(?:\bas\s+|\s){col}$", i)
+                       for i in items):
+                continue  # no output named col: Athena resolves GROUPING(col) to the input column
+            src_start = sel + frm.end()
+            end = _CLAUSE_END_RE.search(head, src_start)
+            source = head[src_start:end.start() if end else len(head)].strip()
+            if "," in source or re.search(r"\bjoin\b", source):
+                continue
+            ref = re.fullmatch(r"(?:(?:\w+\.)?(\w+))?\s*(?:as\s+)?(\w+)?", source)
+            if not ref or not (ref.group(2) or ref.group(1)):
+                continue
+            qualifier = ref.group(2) or ref.group(1)
+            text = f"{text[:m.start(1)]}{qualifier}.{text[m.start(1):]}"
             changed = True
             break
         if not changed:

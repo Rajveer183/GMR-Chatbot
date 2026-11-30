@@ -16,7 +16,7 @@ from sqlglot import exp
 from gmr_agents.presentation import dashboard_charts
 from gmr_agents.supervisor import context
 from gmr_agents.supervisor.state import AgentState
-from gmr_agents.guards import idempotency, limits, serial_lookup, sql_validator
+from gmr_agents.guards import idempotency, limits, serial_lookup, sql_autofix, sql_validator
 from gmr_agents.catalog import business_rules
 from gmr_agents.catalog.catalog import get_catalog
 from gmr_agents.execution.tools import calling, registry
@@ -331,6 +331,13 @@ def _repeats_previous_turn(state: AgentState, sql: str) -> str | None:
     return None
 
 
+def _keep_failed_sql(ps: dict, sql: str | None) -> None:
+    """The SQL a failed step judged, on that trace entry only (questions.jsonl): the log kept just the final SQL,
+    so the cause of a repair could be read only from its error text (30 Nov audit). Not in the log line."""
+    if sql and ps.get("trace"):
+        ps["trace"][-1]["failed_sql"] = sql[:2000]
+
+
 def validate_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Who controls it: application code, in this order --
     1. allowlist: the requested tool must be registered (tools/registry.py)
@@ -359,10 +366,11 @@ def validate_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         return {"last_error": None, "step_count": _tick(state),
                 "validated": {"key": key, "tool": "calculator", "sql": f"calculator: {expr}", "reuse": False}}
     sql = str((call.get("args") or {}).get("sql") or "") if isinstance(call.get("args"), dict) else ""
-    fixed = serial_lookup.fix(sql)
+    fixed = sql_autofix.fix(triage["question"], serial_lookup.fix(sql))
     if fixed != sql:
         # A meter serial filtered on consumer_id (digits only) can never match: meter_no by code, before the guard.
-        call = {**call, "args": {**call["args"], "sql": fixed}}
+        # Mechanical entity-check fixes (sql_autofix) also by code: the check then passes, no repair round.
+        call ={**call, "args": {**call["args"], "sql": fixed}}
         sql = fixed
 
     # Plumbing (tools/calling.py): parse -> allowlist lookup -> Pydantic args -> the tool's
@@ -375,6 +383,7 @@ def validate_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         err = {"kind": kind, "sql": sql, "message": prepared.payload["error"]}
         C._step(ps, "validate", t0, outcome="not_allowed" if kind == "not_allowed" else "rejected",
                 reason=err["message"][:160])
+        _keep_failed_sql(ps, sql)
         return {"last_error": err, "errors": [err], "step_count": _tick(state)}
     tool = registry.get(prepared.tool)
     verdict = ctx.tool_ctx.verdict
@@ -405,6 +414,7 @@ def validate_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         if mismatch:
             err = {**mismatch, "sql": ctx.plan["sql"]}
             C._step(ps, "validate", t0, outcome="entity_mismatch", problems=mismatch["problems"][:3])
+            _keep_failed_sql(ps, ctx.plan["sql"])
             return {**update, "last_error": err, "errors": [err]}
 
     key = idempotency.request_key(tool.name, {"sql": verdict["normalized_sql"]}, {"domain": triage["domain"]})
@@ -460,6 +470,8 @@ def execute_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         failure = None if outcome.success else outcome.payload
         C._step(ps, "execute", t0, rows=len((result or {}).get("result", [])),
                 error=(failure or {}).get("error", "")[:160] or None)
+        if failure:
+            _keep_failed_sql(ps, validated.get("sql"))
     base = {"step_count": _tick(state)}
 
     if failure:
