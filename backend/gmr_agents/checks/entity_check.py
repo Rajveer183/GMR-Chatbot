@@ -1830,7 +1830,12 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
         # were sent back for October here, and the answers said 'no data for last month'.
         hes = any(re.search(rf"\bhes_gold\.{t}\b", low) for t in (*_TECHNICAL_TABLES, *_OWN_MONTH_HES_TABLES)) \
             or "hes_silver." in low
-        if f"'{this_month}'" in low and "interval '1 month'" not in low:
+        # 'this month vs last month' asks for both months: the current month's first day is then expected, as long
+        # as the previous month is pinned too (30 Nov audit: Oct + Nov pins on 'installations this month vs last
+        # month' were sent back). Only-current or current + another month still fires below.
+        this_vs_last = bool(re.search(r"\bthis month\b|\bcurrent month\b|\bis mahine\b",
+                                      f"{question} {asked_words or ''}", re.I)) and f"'{prev_month}-" in low
+        if f"'{this_month}'" in low and "interval '1 month'" not in low and not this_vs_last:
             problems.append(f"'last month' is the previous calendar month -- {this_month} is the current month's first "
                             "day; use period_start >= (date_trunc('month', CURRENT_DATE) - INTERVAL '1 month')::date "
                             "AND period_start < date_trunc('month', CURRENT_DATE)::date")
