@@ -1,0 +1,207 @@
+# Semantic layer: every KPI once, as a reusable building block (30 Nov 2026).
+#
+# Used ONLY by the rescue step (agents/sql_writer/rescue.py) -- a question the normal plan refused or could not
+# get a working query for. It is NOT in the normal SQL prompt, so questions that already work are untouched
+# (same prompt, same tokens). Each formula is copied from business_rules.yaml (the verified, dashboard-matched
+# rule); when a rule there changes, change it here too (tests/test_rescue.py checks every table still exists).
+#
+#   metrics.<id>:
+#     name      what people call it            words   extra words that point at it (matching only, never sent)
+#     table     schema.table                   measure the formula with its REQUIRED filters
+#     date      the date column + grain        note    one caveat that changes the number
+# Split-by columns (dimensions) are not listed here: they are read from the live catalog at run time
+# (rescue.dimensions), so they never go stale.
+# `combine` = how two metrics are put together (sent with every rescue).
+
+combine:
+  - "One metric = one query (main sql or one extra_query) with its OWN filters exactly as below; never mix two metrics' filters in one WHERE."
+  - "Same engine and the same split-by column: one SQL with a CTE per metric, each GROUP BY that column, then JOIN the CTEs ON LOWER(TRIM(a.col)) = LOWER(TRIM(b.col)) (place names differ in case between tables) and compute the ratio / gap in the outer SELECT."
+  - "Different engines (public.* = Postgres, hes_gold / hes_silver / gmr_wfm_silver = Athena): one query per engine, each grouped by the same place column; code lines them up by name."
+  - "MDM tables have no project column on some tables: Agra = zones AGRA, ALIGARH, ETAH, FIROZABAD, MATHURA; Kashi = AZAMGARH, VARANASI I, VARANASI II; Triveni = MIRZAPUR, PRAYAGRAJ I, PRAYAGRAJ II (or LOWER(cluster) where it exists)."
+  - "WFM x MDM per meter: the meter serial (UPPER(TRIM(meter_serial_number)) = UPPER(TRIM(meter_no))), both sides inside one Athena query (gmr_wfm_silver + hes_gold)."
+  - "'per 1,000 installed' = metric * 1000.0 / installed meters of the same place; 'share' / '%' = part * 100.0 / NULLIF(whole, 0)."
+
+metrics:
+  # ---------------- WFM (Postgres unless said) ----------------
+  installed_meters:
+    name: Meters installed (MI progress)
+    words: [installs, installations, mi, installed, lage]
+    table: public.gold_mi_installation_month_agg
+    measure: "SUM(meter_count) WHERE has_meter_serial AND progress_category IS NOT NULL AND NOT is_replacement (category = progress_category)"
+    date: "period_start (month); day ranges / weeks: public.gold_mi_installation_day_agg, same filters"
+  mi_productivity:
+    name: Installs per technician per day
+    words: [productivity, per technician, technicians, team, active technicians]
+    table: public.gold_mi_technician_productivity_day_agg
+    measure: "ONE roll-up level only: all categories = category = 'ALL'; installs = SUM(installation_count), technician-days = COUNT(DISTINCT (technician_name, period_start)); productivity = installs / technician-days"
+    date: period_start (day); whole months _month_agg
+    note: "never add roll-up levels together (double counts)"
+  sat_progress:
+    name: SAT % (SAT vs eligible / installed)
+    words: [sat, sat completion, sat percentage, acceptance, eligible]
+    table: public.gold_mi_sat_invoice_snapshot
+    measure: "Total MI = SUM(meter_count); Eligible = FILTER (WHERE is_sat_eligible); Total SAT = FILTER (WHERE sat_stage IS NOT NULL); % SAT vs eligible = Total SAT / Eligible; % SAT vs MI = Total SAT / Total MI"
+    date: "snapshot, no dates (replacements included)"
+  invoiced_meters:
+    name: Lumpsum / PMPM invoiced meters
+    words: [invoiced, invoice, lumpsum, pmpm, not invoiced]
+    table: public.gold_mi_sat_invoice_snapshot
+    measure: "FILTER (WHERE has_lumpsum_invoice) / FILTER (WHERE has_pmpm_invoice); invoice % = invoiced / Total SAT"
+    date: snapshot
+  non_sat_ageing:
+    name: Eligible meters pending SAT, by age
+    words: [pending sat, non sat, waiting for sat, stuck, backlog, ageing]
+    table: public.gold_non_sat_ageing_snapshot
+    measure: "SUM(meter_count); age_key 'age_0_30','age_31_60','age_61_90','age_91_120','age_120_plus' ('over 90 days' = age_91_120 + age_120_plus)"
+    date: snapshot (age = days since installation)
+  defect_rate:
+    name: Defective meters and defect rate
+    words: [defect, defective, faulty, burnt, failure, oem quality]
+    table: public.gold_meter_defect_event_day_agg
+    measure: "defective = SUM(defect_count); rate % = SUM(defect_rate_numerator_count) * 100 / installed meters of the same OEMs (installed_meters with oem IS NOT NULL), same date / place filters on both"
+    date: period_start (day of work completion)
+  journey_days:
+    name: Meter journey days per stage
+    words: [journey, days to sat, installation to sat, lag, turnaround, cycle time]
+    table: public.gold_meter_journey_stage_agg
+    measure: "ratio of sums, never AVG: installation_to_sat_days_sum / sat_meter_count; total_journey_days_sum / revenue_realized_meter_count; DI->agency, agency->supervisor, supervisor->technician, technician->installation = <stage>_days_sum / meter_count"
+    date: snapshot
+  supplied_stock:
+    name: Supplied meters, utilization and remaining stock
+    words: [supplied, supply, stock, utilization, remaining stock]
+    table: public.gold_meter_inventory_event_day_agg
+    measure: "supplied = SUM(inventory_count); installed = SUM(installed_count); remaining = SUM(inventory_count) - SUM(stock_consumed_count); utilization % = installed / supplied, cumulative to the period end"
+    date: period_start (day)
+  unused_stock_age:
+    name: Unused stock by age / warehouse / OEM
+    words: [unused stock, old stock, warehouse, godown, piling, lying]
+    table: public.gold_inventory_unutilized_stock_snapshot
+    measure: "SUM(stock_count); age = GREATEST(CURRENT_DATE - inventory_date, 0); warehouse compare UPPER(warehouse); holder = current_stage"
+    date: "snapshot (no zone / circle columns)"
+  open_tickets:
+    name: Open O&M tickets by age
+    words: [open tickets, complaints open, backlog, o&m, pending tickets]
+    table: public.gold_om_open_ageing_snapshot
+    measure: "SUM(ticket_count); age_key 'age_0_7','age_8_15','age_16_30','age_31_60','age_60_plus'"
+    date: "snapshot (raised month / complaint type / technician detail: public.gold_om_open_ticket_detail_snapshot, SUM(ticket_count))"
+  closed_tickets:
+    name: O&M tickets closed
+    words: [closed, closures, resolved, tickets closed]
+    table: public.gold_om_closed_tickets_day_agg
+    measure: "SUM(closed_tickets)"
+    date: closed_date (day); no date = last 30 days ending yesterday
+  om_productivity:
+    name: O&M tickets closed per technician per day
+    words: [o&m productivity, closures per technician]
+    table: public.gold_om_technician_productivity_day_agg
+    measure: "category = 'ALL'; SUM(complaint_count) / COUNT(DISTINCT (technician_name, period_start))"
+    date: period_start (closing day)
+  repeat_complaint_meters:
+    name: Meters with repeat complaints
+    words: [repeat complaints, more than n complaints, worst meters]
+    table: public.gold_om_meter_complaints_agg
+    measure: "one row per meter_serial_number: COUNT(*) meters, total_complaints, open_complaints, sat_status 'SAT Done' / 'Non-SAT'; repeat = total_complaints > 1; place columns UPPER-case"
+    date: snapshot
+  non_comm_tickets:
+    name: Open never-comm / not-in-communication tickets
+    words: [never comm, not communicating, non comm, communication tickets]
+    table: public.gold_om_open_ticket_detail_snapshot
+    measure: "WHERE complaint_type IN ('NEVER COMM','METER NOT IN COMMUNICATION'): SUM(ticket_count)"
+    date: snapshot
+  discom_escalations:
+    name: Tickets escalated to the discom
+    words: [escalated, escalation, discom decision]
+    table: public.gold_om_discom_escalation_snapshot
+    measure: "SUM(ticket_count); pending / approved / rejected = FILTER (WHERE escalation_status = ...); avg days = SUM(attend_days_sum) / SUM(attended_count)"
+    date: snapshot
+  receivables:
+    name: Receivables (Rs crore)
+    words: [revenue, receivables, overdue, realised, collection, money]
+    table: public.revenue_receivables
+    measure: "each project's LATEST row (ROW_NUMBER() OVER (PARTITION BY project ORDER BY created_at DESC, id DESC) = 1); per stream lumpsum_ / pmpm_ / cable_: invoiced, realised, within_timeline; overdue = invoiced - realised - within_timeline"
+    date: "latest row per project"
+  revenue_not_realised_age:
+    name: SAT-done meters with revenue not collected, by age
+    words: [revenue not realised, revenue ageing, uncollected]
+    table: public.gold_revenue_ageing_snapshot
+    measure: "SUM(outstanding_count) meters (never rupees); age = today - sat_date"
+    date: sat_date
+  contracts:
+    name: Contracted quantity, balance and days left
+    words: [contract, contracted, balance, deadline, end date]
+    table: public.installation_contracts
+    measure: "contracted = consumer_1ph + consumer_3ph + consumer_ltct + consumer_htct + dt + feeder (one row per sub-division); balance = contracted - installed_meters of the same sub-division (LOWER(TRIM()) join); days left = end_date - CURRENT_DATE"
+    date: end_date
+  # ---------------- MDM (Athena, one month per query; default = latest complete month) ----------------
+  comm_failures:
+    name: Meters stopped communicating (silent 3+ days)
+    words: [stopped communicating, silent, not reporting, never reported]
+    table: hes_gold.communication_failures
+    measure: "one row per silent meter per month: COUNT(*); never reported = COUNT_IF(never_reported)"
+    date: data_date = month 1st
+  data_completeness:
+    name: Data quality (partial days, completeness %)
+    words: [data quality, completeness, partial days, missing data]
+    table: hes_gold.data_quality_issues
+    measure: "COUNT(*) meters; ROUND(AVG(avg_completeness_pct), 2); COUNT_IF(partial_days > 0)"
+    date: data_date = month 1st
+  feeder_loss:
+    name: Feeder loss % / energy gap
+    words: [loss, feeder loss, energy gap, at&c, energy audit]
+    table: hes_gold.feeder_loss
+    measure: "loss % = SUM(loss_kwh) * 100.0 / NULLIF(SUM(net_input), 0) (never AVG(loss_pct)); one row per feeder per month; DT level: hes_gold.dt_loss"
+    date: data_date = month 1st (June, July 2026)
+  reliability:
+    name: SAIDI / SAIFI and outages
+    words: [outage, saidi, saifi, reliability, power cuts, interruptions]
+    table: hes_gold.reliability_indices
+    measure: "one row per feeder: SAIDI = SUM(dur) / SUM(total_consumers); SAIFI = SUM(events) * 1.0 / SUM(total_consumers) (never AVG); per-meter outages: hes_gold.outage_ranking (pin category)"
+    date: data_date = month 1st (Oct = Kashi only)
+  low_pf:
+    name: Low power factor meters
+    words: [power factor, pf, low pf]
+    table: hes_gold.lpf2_low_power_factor_meters
+    measure: "one row per meter: WHERE severity NOT IN ('Normal','NoData') AND ageing_days >= 3; COUNT(DISTINCT meter_no); has feeder_code, dtr_code, cluster"
+    date: data_date = month 1st
+  dt_overload:
+    name: DTs above their rating
+    words: [dt overload, above rating, dt loading, transformer overload]
+    table: hes_gold.dt_loading
+    measure: "one row per DT x band: DTs = COUNT(DISTINCT meter_no); above rating = COUNT(DISTINCT meter_no) FILTER (WHERE peak_block_band IN ('100-120%','>120%')); hours above rating per DT: hes_gold.dt_load_kva (one row per DT per DAY, filter month_date)"
+    date: data_date = month 1st
+  load_violation:
+    name: Consumers above sanctioned load
+    words: [load violation, sanctioned load, overdrawing]
+    table: hes_gold.load_violation
+    measure: "violators only: COUNT(DISTINCT meter_no); % = violators / SUM(assessed_meters) of hes_gold.load_assessed_consumers, same month and place"
+    date: data_date = month 1st
+  theft_suspects:
+    name: Theft suspects / theft risk
+    words: [theft, suspect, pilferage, diversion]
+    table: hes_gold.energy_theft_suspect
+    measure: "AND is_theft_suspect: COUNT(DISTINCT meter_no) (never COUNT(*)); area risk: hes_gold.theft_risk_by_area COUNT(DISTINCT meter_no)"
+    date: "month_date = month 1st (data_date is the day)"
+  tamper:
+    name: Tamper alerts / tamper meters
+    words: [tamper, magnet, cover open, neutral missing]
+    table: hes_gold.tamper_events
+    measure: "COUNT(DISTINCT meter_no) meters with tamper; alerts per type: hes_gold.tamper_alerts SUM(alerts)"
+    date: data_date = month 1st
+  hidden_outage:
+    name: Hidden outage meters
+    words: [hidden outage, unreported outage, abnormal current]
+    table: hes_gold.hidden_outage_summary
+    measure: "COUNT(DISTINCT meter_no); by detector GROUP BY detector"
+    date: data_date = month 1st
+  mapping_audit:
+    name: Consumer-to-feeder mapping audit
+    words: [mapping, auto indexing, reassign, tagging, wrong feeder]
+    table: hes_gold.mapping_audit_summary
+    measure: "SUM(consumer_count) FILTER (WHERE verdict = 'CONFIRMED' / 'REASSIGN' / 'REVIEW' / 'NO DATA'); per feeder: hes_gold.mapping_audit_feeder (out, inc, review, nodata, confidence_pct)"
+    date: "ONE data_date (latest = MAX(data_date))"
+  meter_master:
+    name: Where a meter is (feeder / DT / place), meter counts
+    words: [meter master, feeder of, dt of, consumers on feeder, which feeder]
+    table: hes_gold.dim_meter
+    measure: "one row per meter_no: COUNT(*); cluster = project; feeder_code / dtr_code / consumer_id"
+    date: current

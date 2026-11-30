@@ -73,6 +73,7 @@ class AgentState(TypedDict, total=False):
     entities_checked: bool                # the entity verifier ran once already
     zero_rows_retried: bool               # an empty result was sent back once already
     implausible_retried: bool             # a share above 100% was sent back once already
+    rescued: bool                         # the rescue re-plan (agents/sql_writer/rescue.py) already ran
     executed: Annotated[dict[str, dict], merge_dicts]          # idempotency: request key -> {ok, rows, error}
     last_error: ToolError | None          # structured error for the controller's next attempt
     errors: Annotated[list[ToolError], append_list]           # every error (audit)

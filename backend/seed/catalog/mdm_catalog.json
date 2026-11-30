@@ -1,5 +1,5 @@
 {
-  "built_at": 1795683226.8684814,
+  "built_at": 1796017024.1771464,
   "allowlist": [
     "hes_gold.communication_failures",
     "hes_gold.consumption_spike_drop",
@@ -64,8 +64,11 @@
     "hes_gold.voltage_imbalance_alerts",
     "hes_gold.voltage_imbalance_reduction",
     "hes_gold.voltage_unbalance_index",
+    "hes_silver.billing",
     "hes_silver.block_usage",
-    "hes_silver.daily_usage"
+    "hes_silver.daily_usage",
+    "hes_silver.meter_events",
+    "hes_silver.power_outage"
   ],
   "tables": [
     {
@@ -6338,7 +6341,7 @@
       "table_name": "hidden_outage_summary",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 11373275,
+      "row_count": 1972483,
       "engine": "athena",
       "columns": [
         {
@@ -6516,7 +6519,7 @@
       "table_name": "hidden_outage_events",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 567977626,
+      "row_count": 330244269,
       "engine": "athena",
       "columns": [
         {
@@ -13220,6 +13223,1333 @@
       "join_candidates": [
         {
           "left_table": "daily_usage",
+          "left_column": "meter_no",
+          "right_table": "dim_meter",
+          "right_column": "meter_no",
+          "is_reliable": false,
+          "format_quirk": null
+        }
+      ]
+    },
+    {
+      "table_name": "power_outage",
+      "database": "hes_silver",
+      "domain": "mdm",
+      "row_count": 51898679,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "power_outage",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "event_start_date",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Event Start Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "event_end_date",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Event End Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "total_outage_duration",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Total Outage Duration",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "occurrence_date",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Occurrence Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "restoration_date",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Restoration Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "duration",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Duration",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "overall_outage_category",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Overall Outage Category",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "cluster",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cluster",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "date",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "source_dataset",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Source Dataset",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "source_file",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Source File",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "meter_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "sub_station",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Station",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "feeder_name",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Feeder Name",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "dtr_name",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Dtr Name",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "reading_ts_utc",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "Reading Ts Utc",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "power_outage",
+          "column_name": "event_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Event Type",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "meter_events",
+      "database": "hes_silver",
+      "domain": "mdm",
+      "row_count": 433523723,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "meter_events",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "device_serial_number",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Device Serial Number",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "event_code",
+          "role": "identifier",
+          "sql_type": "integer",
+          "header_label": "Event Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "event_category",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Event Category",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "event_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Event Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "mode_of_comm",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Mode Of Comm",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "sequence_number",
+          "role": "identifier",
+          "sql_type": "bigint",
+          "header_label": "Sequence Number",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "manufacturer",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Manufacturer",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "firmware_version",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Firmware Version",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "device_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Device Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "tenant_id",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Tenant Id",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "voltage",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Voltage",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "current",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Current",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "power_factor",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Power Factor",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "cumulative_energy",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Cumulative Energy",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "voltage_vrn",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Voltage Vrn",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "voltage_vyn",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Voltage Vyn",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "voltage_vbn",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Voltage Vbn",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "current_ir",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Current Ir",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "current_iy",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Current Iy",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "current_ib",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Current Ib",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "neutral_current",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Neutral Current",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "power_factor_r_phase",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Power Factor R Phase",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "power_factor_y_phase",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Power Factor Y Phase",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "power_factor_b_phase",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Power Factor B Phase",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "cumulative_energy_kwh_import",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Cumulative Energy Kwh Import",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "cumulative_energy_kwh_export",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Cumulative Energy Kwh Export",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "tamper_count",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Tamper Count",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "cumulative_tamper_count",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Cumulative Tamper Count",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "extra",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Extra",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "snapshot",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Snapshot",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "meter_class",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Class",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "source_file",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Source File",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "meter_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "sub_station",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Station",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "feeder_name",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Feeder Name",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "dtr_name",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Dtr Name",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "event_ts_utc",
+          "role": "date",
+          "sql_type": "timestamp(6)",
+          "header_label": "Event Ts Utc",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "event_ts_ist",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "Event Ts Ist",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "meter_events",
+          "column_name": "mdas_ts_utc",
+          "role": "date",
+          "sql_type": "timestamp(6)",
+          "header_label": "Mdas Ts Utc",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "billing",
+      "database": "hes_silver",
+      "domain": "mdm",
+      "row_count": 7652994,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "billing",
+          "column_name": "id",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Id",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "billing_date",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Billing Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "billing_power_on_d",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Billing Power On D",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_active_energy_import",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Active Energy Import",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_active_export_energy",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Active Export Energy",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_apparent_export_energy",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Apparent Export Energy",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_apparent_import_energy",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Apparent Import Energy",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_vah_tz1",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Vah Tz1",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_vah_tz2",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Vah Tz2",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_vah_tz3",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Vah Tz3",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_vah_tz4",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Vah Tz4",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_vah_tz5",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Vah Tz5",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_vah_tz6",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Vah Tz6",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_vah_tz7",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Vah Tz7",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_vah_tz8",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Vah Tz8",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_varh_q1",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Varh Q1",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_varh_q2",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Varh Q2",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_varh_q3",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Varh Q3",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_varh_q4",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Varh Q4",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_wh_tz1",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Wh Tz1",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_wh_tz2",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Wh Tz2",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_wh_tz3",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Wh Tz3",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_wh_tz4",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Wh Tz4",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_wh_tz5",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Wh Tz5",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_wh_tz6",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Wh Tz6",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_wh_tz7",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Wh Tz7",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cum_energy_wh_tz8",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cum Energy Wh Tz8",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "mdm_credtm",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Mdm Credtm",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import_tz1",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import Tz1",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import_tz2",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import Tz2",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import_tz3",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import Tz3",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import_tz4",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import Tz4",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import_tz5",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import Tz5",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import_tz6",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import Tz6",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import_tz7",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import Tz7",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_import_tz8",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Import Tz8",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_tz1_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Tz1 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_tz2_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Tz2 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_tz3_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Tz3 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_tz4_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Tz4 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_tz5_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Tz5 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_tz6_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Tz6 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_tz7_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Tz7 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_va_tz8_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md Va Tz8 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import_tz1",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import Tz1",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import_tz2",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import Tz2",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import_tz3",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import Tz3",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import_tz4",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import Tz4",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import_tz5",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import Tz5",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import_tz6",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import Tz6",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import_tz7",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import Tz7",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_import_tz8",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Import Tz8",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_tz1_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Tz1 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_tz2_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Tz2 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_tz3_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Tz3 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_tz4_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Tz4 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_tz5_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Tz5 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_tz6_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Tz6 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_tz7_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Tz7 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "md_w_tz8_date_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Md W Tz8 Date Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "pf_for_billing_period",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Pf For Billing Period",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "received_time",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Received Time",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "device_ip_address",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Device Ip Address",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "response_id",
+          "role": "free_text",
+          "sql_type": "varchar",
+          "header_label": "Response Id",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "session_id",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Session Id",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "received_time_in_ist",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Received Time In Ist",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "billing_date_dtim",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Billing Date Dtim",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "cluster",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cluster",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "date",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "source_dataset",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Source Dataset",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "source_file",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Source File",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "meter_type",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Type",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "sub_station",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Station",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "feeder_name",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Feeder Name",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "dtr_name",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Dtr Name",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "reading_ts_utc",
+          "role": "date",
+          "sql_type": "timestamp(6) with time zone",
+          "header_label": "Reading Ts Utc",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "wh_import",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Wh Import",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "wh_export",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Wh Export",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "vah_import",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Vah Import",
+          "sample_values": null
+        },
+        {
+          "table_name": "billing",
+          "column_name": "vah_export",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Vah Export",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": [
+        {
+          "left_table": "billing",
           "left_column": "meter_no",
           "right_table": "dim_meter",
           "right_column": "meter_no",

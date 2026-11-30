@@ -80,7 +80,7 @@ def topic_menu(question: str | None = None, full: int = 0) -> str:
     return "\n".join(
         f"- {key} [{t.get('domain', 'wfm')}] {t.get('title', key)}"
         + (f": {t.get('description', '')}" if key in described else "")
-        for key, t in all_topics.items()
+        for key, t in all_topics.items() if not t.get("code_routed")  # chosen by triage code only
     )
 
 
@@ -127,6 +127,8 @@ def _example_items() -> list[tuple[str, list[str]]]:
     the KPI and its terms), as indexed by the hybrid retriever."""
     items = []
     for i, ex in enumerate(examples()):
+        if _code_routed_example(ex):
+            continue  # served by pick_examples only for its own topic
         q = ex["q"] if isinstance(ex.get("q"), list) else [ex.get("q", "")]
         texts = [str(x) for x in q if str(x).strip()]
         if ex.get("suggest") and str(ex["suggest"]) not in texts:
@@ -159,9 +161,12 @@ def expand_query(question: str) -> str:
 
 
 def _topic_items() -> list[tuple[str, list[str]]]:
+    # code_routed topics are chosen only by triage code (meter_topic): kept out of ranking, their generic wording
+    # ('outages', 'events', 'power') pulled them to the top for questions naming no meter (30 Nov 2026: 59 of 5,427
+    # logged questions changed first topic when mdm_meter_events was ranked).
     return [(key, [f"{t.get('title', key)}. {t.get('description', '')}",
                    ", ".join(map(str, t.get("keywords") or []))])
-            for key, t in topics().items()]
+            for key, t in topics().items() if not t.get("code_routed")]
 
 
 def similar_examples(question: str, k: int = 2) -> list[dict]:
@@ -241,10 +246,35 @@ def example_menu(question: str | None = None, k: int | None = None) -> str:
     return "\n".join(lines)
 
 
+def _code_routed_example(ex: dict) -> bool:
+    """An example of a code_routed topic (its `topic:` key): kept out of the example / SQL retrieval indexes so it
+    never shifts another question's example menu, and offered only when triage code routes to that topic."""
+    return bool(ex.get("topic")) and bool((topics().get(str(ex["topic"])) or {}).get("code_routed"))
+
+
+def _topic_examples(question: str, k: int) -> list[dict]:
+    """The code_routed topic's own examples, best word overlap with the question first (meter_topic decides)."""
+    from gmr_agents.agents.router.triage import meter_topic
+
+    topic = meter_topic(question)
+    if not topic or not (topics().get(topic) or {}).get("code_routed"):
+        return []
+    words = set(re.findall(r"[a-z0-9]+", question.lower()))
+    own = [ex for ex in examples() if ex.get("topic") == topic]
+
+    def overlap(ex: dict) -> float:
+        qs = ex["q"] if isinstance(ex.get("q"), list) else [ex.get("q", "")]
+        return max(len(words & set(re.findall(r"[a-z0-9]+", str(q).lower()))) for q in qs)
+    return sorted(own, key=overlap, reverse=True)[:k]
+
+
 def pick_examples(chosen: list[str] | None, question: str, k: int = 3) -> list[dict]:
-    """The triage LLM's chosen examples first, topped up by hybrid retrieval."""
+    """The triage LLM's chosen examples first, topped up by hybrid retrieval. A question routed to a code_routed
+    topic gets that topic's own examples first."""
     all_ex = examples()
-    out: list[dict] = []
+    out: list[dict] = _topic_examples(question, k)
+    if out:
+        return out  # the topic's own verified SQL only: retrieval top-ups were other domains' (PMPM billing)
     for key in chosen or []:
         key = str(key).strip().lower().lstrip("e")
         if key.isdigit() and int(key) < len(all_ex) and all_ex[int(key)] not in out:

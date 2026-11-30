@@ -34,6 +34,9 @@ COLUMN_HINTS: dict[tuple[str, str], str] = _by_table_column(_DATA["column_hints"
 HEADER_LABEL_OVERRIDES: dict[tuple[str, str], str] = _by_table_column(_DATA["header_label_overrides"])
 TABLE_DESCRIPTIONS: dict[str, str] = _DATA["table_descriptions"]
 PLACE_NAME_ALIASES: dict[str, list[str]] = _DATA["place_name_aliases"]
+# Tables only triage code routes to (meter_topic): left out of the triage TABLES menu and the table / column
+# retrieval indexes, so adding them changes no other question's prompt.
+CODE_ROUTED_TABLES: frozenset[str] = frozenset(_DATA.get("code_routed_tables") or ())
 
 # Every schema a query may qualify a table with: Postgres "public" plus the
 # Athena databases named in the shortlists above. Kept here so the database

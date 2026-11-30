@@ -6181,3 +6181,121 @@ examples:
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
       GROUP BY risk_type
       ORDER BY meters DESC
+
+  # ---- 30 Nov 2026: one meter's outages (hes_silver.power_outage / meter_events) and billing register (hes_silver.billing).
+  # Every SQL run live 30 Nov; outage totals equal hes_gold.outage_ranking for the same meter and month.
+  - q: ["Show the outages of meter AL0501682 on 14 July 2026", "when did meter X lose power on a day", "outage start and restoration times of a meter on a date"]
+    topic: mdm_meter_events
+    note: "power_outage packs a meter-day's outages into text lists that do not line up by position: explode starts and restorations, pair each start with the next restoration (same or next day). Read the day after too (midnight-crossing outages). 14 Jul: 10 outages, longest 38.0 min (01:38:43 -> 02:16:40). 68 MB."
+    sql: |
+      WITH raw AS (
+        SELECT occurrence_date, restoration_date
+        FROM hes_silver.power_outage
+        WHERE meter_no = 'AL0501682' AND data_date BETWEEN DATE '2026-07-14' AND DATE '2026-07-15'),
+      p AS (
+        SELECT DISTINCT kind, ts FROM (
+          SELECT 1 AS kind, try(date_parse(trim(t), '%d-%m-%Y %H:%i:%s')) AS ts
+          FROM raw CROSS JOIN UNNEST(split(regexp_replace(occurrence_date, '^\s*\[|\]\s*$', ''), ',')) AS u(t)
+          UNION ALL
+          SELECT 0, try(date_parse(trim(t), '%d-%m-%Y %H:%i:%s'))
+          FROM raw CROSS JOIN UNNEST(split(regexp_replace(restoration_date, '^\s*\[|\]\s*$', ''), ',')) AS u(t))
+        WHERE ts IS NOT NULL),
+      q AS (
+        SELECT kind, ts,
+               min(IF(kind = 0, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS res,
+               min(IF(kind = 1, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS nxt
+        FROM p)
+      SELECT format_datetime(ts, 'yyyy-MM-dd HH:mm:ss') AS outage_start_ist,
+             format_datetime(res, 'yyyy-MM-dd HH:mm:ss') AS restored_ist,
+             ROUND(date_diff('second', ts, res) / 60.0, 1) AS duration_min
+      FROM q
+      WHERE kind = 1 AND res IS NOT NULL AND (nxt IS NULL OR res <= nxt)
+        AND date(res) <= date(ts) + INTERVAL '1' DAY AND date(ts) = DATE '2026-07-14'
+      ORDER BY ts
+
+  - q: ["How many outages did meter AL0501682 have in July 2026 and for how long?", "outage count and hours of a meter in a month", "total outage duration of meter X in July", "longest outage of a meter in July"]
+    topic: mdm_meter_events
+    note: "Month summary from the paired events = the reliability card's row for that meter (outage_ranking July: 27 outages, 468.98 min, 9 days). July outage data covers 12 days only (5-8, 13-16, 20-23): say so. 27 outages, 7.82 h, longest 1.09 h, 9 days. 428 MB."
+    sql: |
+      WITH raw AS (
+        SELECT occurrence_date, restoration_date
+        FROM hes_silver.power_outage
+        WHERE meter_no = 'AL0501682' AND data_date BETWEEN DATE '2026-07-01' AND DATE '2026-08-01'),
+      p AS (
+        SELECT DISTINCT kind, ts FROM (
+          SELECT 1 AS kind, try(date_parse(trim(t), '%d-%m-%Y %H:%i:%s')) AS ts
+          FROM raw CROSS JOIN UNNEST(split(regexp_replace(occurrence_date, '^\s*\[|\]\s*$', ''), ',')) AS u(t)
+          UNION ALL
+          SELECT 0, try(date_parse(trim(t), '%d-%m-%Y %H:%i:%s'))
+          FROM raw CROSS JOIN UNNEST(split(regexp_replace(restoration_date, '^\s*\[|\]\s*$', ''), ',')) AS u(t))
+        WHERE ts IS NOT NULL),
+      q AS (
+        SELECT kind, ts,
+               min(IF(kind = 0, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS res,
+               min(IF(kind = 1, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS nxt
+        FROM p),
+      e AS (
+        SELECT ts, date_diff('second', ts, res) / 60.0 AS minutes
+        FROM q
+        WHERE kind = 1 AND res IS NOT NULL AND (nxt IS NULL OR res <= nxt)
+          AND date(res) <= date(ts) + INTERVAL '1' DAY AND date(ts) BETWEEN DATE '2026-07-01' AND DATE '2026-07-31')
+      SELECT 'AL0501682' AS meter_no, COUNT(*) AS outages, ROUND(SUM(minutes) / 60.0, 2) AS outage_hours,
+             ROUND(MAX(minutes) / 60.0, 2) AS longest_outage_hours, COUNT(DISTINCT date(ts)) AS days_with_outage,
+             MIN(date(ts)) AS first_outage_day, MAX(date(ts)) AS last_outage_day
+      FROM e
+
+  - q: ["Day-wise outages of meter AL0500006 in October 2026", "outages of a Kashi meter in October", "power cuts of meter X day by day in October"]
+    topic: mdm_meter_events
+    note: "August 2026 onwards the outage report is gone: outages come from the meter's own event log (Kashi only), power failure 101 = start, 102 = restoration, paired like power_outage. event_ts_ist is already IST. Oct: 102 outages over 28 days (= outage_ranking October 102). 1.65 GB."
+    sql: |
+      WITH ev AS (
+        SELECT DISTINCT IF(event_code = 101, 1, 0) AS kind, CAST(event_ts_ist AS timestamp) AS ts
+        FROM hes_silver.meter_events
+        WHERE meter_no = 'AL0500006' AND event_code IN (101, 102)
+          AND data_date BETWEEN DATE '2026-10-01' AND DATE '2026-11-01'),
+      q AS (
+        SELECT kind, ts,
+               min(IF(kind = 0, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS res,
+               min(IF(kind = 1, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS nxt
+        FROM ev),
+      e AS (
+        SELECT ts, date_diff('second', ts, res) / 60.0 AS minutes
+        FROM q
+        WHERE kind = 1 AND res IS NOT NULL AND (nxt IS NULL OR res <= nxt)
+          AND date(res) <= date(ts) + INTERVAL '1' DAY AND date(ts) BETWEEN DATE '2026-10-01' AND DATE '2026-10-31')
+      SELECT date(ts) AS outage_day, COUNT(*) AS outages, ROUND(SUM(minutes) / 60.0, 2) AS outage_hours,
+             ROUND(MAX(minutes) / 60.0, 2) AS longest_outage_hours
+      FROM e
+      GROUP BY date(ts)
+      ORDER BY outage_day
+
+  - q: ["What events did meter AL0500023 log in October 2026?", "event log of a meter", "meter events of meter X by type", "low voltage / earth load events recorded by a meter"]
+    topic: mdm_meter_events
+    note: "Kashi meters only; October 2026 complete. Occurrence / restoration pairs per event type; unknown codes (event_type NULL) left out. AL0500023 Oct: earth load 70, power failure 26, low PF 18, low voltage 1 (occurrences). 1.76 GB."
+    sql: |
+      SELECT event_category, event_type, COUNT(*) AS events,
+             format_datetime(MIN(event_ts_ist), 'yyyy-MM-dd HH:mm:ss') AS first_event_ist,
+             format_datetime(MAX(event_ts_ist), 'yyyy-MM-dd HH:mm:ss') AS last_event_ist
+      FROM (SELECT DISTINCT event_code, event_category, event_type, event_ts_ist
+            FROM hes_silver.meter_events
+            WHERE meter_no = 'AL0500023' AND data_date BETWEEN DATE '2026-10-01' AND DATE '2026-10-31'
+              AND event_type IS NOT NULL)
+      GROUP BY event_category, event_type
+      ORDER BY events DESC
+
+  - q: ["Show the June 2026 billing details of meter AL0501682", "billing MD of a meter", "billed consumption of meter X in June", "billing reading, MD and power factor of a meter", "power on hours of meter X"]
+    topic: mdm_meter_billing
+    note: "Month M's bill = the file dated the 1st of M+1 (2026-07-01 = June; 2026-06-01 = May; nothing else exists). Most billing columns are VARCHAR -> TRY_CAST. June consumption = 1 Jul reading - 1 Jun reading. AL0501682 June: 77.92 kWh, MD 0.464 kW (= load_diversion June 'Billing MD') at 20 Jun 11:00, PF 0.88, 680 h powered. 34 MB."
+    sql: |
+      SELECT meter_no,
+             ROUND(MAX(wh_import) FILTER (WHERE data_date = DATE '2026-07-01') / 1000.0, 2) AS kwh_reading_on_1_jul,
+             ROUND((MAX(wh_import) FILTER (WHERE data_date = DATE '2026-07-01')
+                    - MAX(wh_import) FILTER (WHERE data_date = DATE '2026-06-01')) / 1000.0, 2) AS june_consumption_kwh,
+             MAX(TRY_CAST(md_w_import AS DOUBLE)) FILTER (WHERE data_date = DATE '2026-07-01') / 1000.0 AS june_md_kw,
+             MAX(md_w_date_time) FILTER (WHERE data_date = DATE '2026-07-01') AS md_time,
+             MAX(TRY_CAST(md_va_import AS DOUBLE)) FILTER (WHERE data_date = DATE '2026-07-01') / 1000.0 AS june_md_kva,
+             MAX(TRY_CAST(pf_for_billing_period AS DOUBLE)) FILTER (WHERE data_date = DATE '2026-07-01') AS june_billing_pf,
+             ROUND(MAX(TRY_CAST(billing_power_on_d AS DOUBLE)) FILTER (WHERE data_date = DATE '2026-07-01') / 60.0, 1) AS june_power_on_hours
+      FROM hes_silver.billing
+      WHERE meter_no = 'AL0501682' AND data_date IN (DATE '2026-06-01', DATE '2026-07-01')
+      GROUP BY meter_no

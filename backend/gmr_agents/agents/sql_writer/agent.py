@@ -25,6 +25,8 @@ from shared import llm_gateway
 from gmr_agents.agents import common as C                                                                                                                          
 from gmr_agents.agents.sql_writer import planner as PL
 from gmr_agents.agents.sql_writer import cross_domain as XD
+from gmr_agents.agents.sql_writer import rescue as RS
+from gmr_agents.supervisor import routing as _routing
 from gmr_agents.supervisor.steps import _tick
 
 
@@ -165,8 +167,16 @@ def controller_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
             C._step(ps, "context", t_ctx, outcome="zero rows -- schema widened", added=wider)
             ps["schema_tables"] = used
     prompt = ctx.base_prompt
+    rescued: dict[str, Any] = {}
     if last_error:
         prompt = (ctx.repair_prompt or ctx.base_prompt) + PL._repair_hint(last_error.get("sql") or "", last_error["message"], catalog)
+        if (_routing.repeated_error(state) or limits.retries_exhausted(attempt)) and _routing.rescue_due(state):
+            # Retries spent (routing sent it back once for this): the last try gets the semantic layer and
+            # decomposes the question into one query per metric (rescue.py) -- only on this failure path.
+            prompt = f"{prompt}\n\n{RS.section(state['question'], triage)}"
+            rescued = {"rescued": True}
+            triage["decomposed"] = True
+            C._step(ps, "rescue", time.perf_counter(), outcome="retries spent -- rescue re-plan (metrics + drivers)")
 
     t0 = time.perf_counter()
     example = None if ctx.example_fallback else _verified_example_plan(triage)
@@ -235,18 +245,33 @@ def controller_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
             return {"tool_call": None, "status": "busy", "attempt": attempt + 1, "step_count": _tick(state)}
         raw, model = res.data, res.model
         sql = PL._clean_sql(raw.get("sql"))
+    if (raw.get("answer_kind") == "unanswerable" or not sql) and not rescued and _routing.rescue_due(state):
+        # Last resort before a refusal (RESCUE_ENABLED=1): one re-plan with the semantic layer -- each metric the
+        # question needs as a building block, drivers for why / open asks, one query per metric (rescue.py).
+        C._step(ps, "plan", t0, attempt=attempt, model=model, outcome="unanswerable -- rescue re-plan (metrics + drivers)")
+        rescued = {"rescued": True}
+        triage["decomposed"] = True
+        t0 = time.perf_counter()
+        res = llm_gateway.chat_json("sql", f"{ctx.base_prompt}\n\n{RS.section(state['question'], triage)}",
+                                    system=PL._PLAN_SYSTEM, models=settings.LLM_MODELS_SQL,
+                                    max_tokens=settings.LLM_MAX_TOKENS_SQL)
+        if res is None:
+            C._step(ps, "plan", t0, attempt=attempt, outcome="no model available")
+            return {"tool_call": None, "status": "busy", "attempt": attempt + 1, "step_count": _tick(state), **rescued}
+        raw, model = res.data, res.model
+        sql = PL._clean_sql(raw.get("sql"))
     if raw.get("answer_kind") == "unanswerable" or not sql:
         C._step(ps, "plan", t0, attempt=attempt, model=model, outcome="unanswerable")
         C._finish(ps, str(raw.get("reason") or "This can't be answered from the available data."), refused=True,
                   source="planner", agent=triage["domain"])
         return {"tool_call": None, "status": "refused", "refused": True, "attempt": attempt + 1,
-                "step_count": _tick(state)}
+                "step_count": _tick(state), **rescued}
     ctx.raw_plan = raw
     C._step(ps, "plan", t0, attempt=attempt, model=model, kind=str(raw.get("answer_kind") or ""),
             reasoning=str(raw.get("reasoning") or "")[:200])
     call = {"tool": str(raw.get("tool") or "run_sql"), "args": {"sql": sql}, "attempt": attempt, "model": model}
     return {"tool_call": call, "tool_calls": [call], "attempt": attempt + 1, "validated": None,
-            "last_error": None, "step_count": _tick(state)}
+            "last_error": None, "step_count": _tick(state), **rescued}
 
 
 # --------------------------------------------------------------------------- #

@@ -61,6 +61,8 @@ def _sql_terms(sql: str) -> str:
 def sql_items() -> list[tuple[str, list[str]]]:
     items = []
     for i, ex in enumerate(business_rules.examples()):
+        if business_rules._code_routed_example(ex):
+            continue  # see business_rules._code_routed_example
         texts = [_sql_terms(ex["sql"])] + [_sql_terms(e.get("sql", "")) for e in ex.get("extra") or []]
         items.append((str(i), [t for t in texts if t]))
     return items
@@ -115,8 +117,12 @@ def table_card(name: str) -> str:
 
 
 def table_items() -> list[tuple[str, list[str]]]:
+    from gmr_agents.catalog.table_metadata import CODE_ROUTED_TABLES
+
     items = []
     for t in _catalog_tables():
+        if t.table_name in CODE_ROUTED_TABLES:
+            continue
         cols = ", ".join(c.column_name.replace("_", " ") for c in t.columns)
         from gmr_agents.catalog import schema_dictionary
 
@@ -143,10 +149,12 @@ def value_items() -> list[tuple[str, list[str]]]:
 
 
 def column_items() -> list[tuple[str, list[str]]]:
-    from gmr_agents.catalog.table_metadata import COLUMN_HINTS
+    from gmr_agents.catalog.table_metadata import CODE_ROUTED_TABLES, COLUMN_HINTS
 
     items = []
     for t in _catalog_tables():
+        if t.table_name in CODE_ROUTED_TABLES:
+            continue
         for c in t.columns:
             hint = COLUMN_HINTS.get((t.table_name, c.column_name), "")
             texts = [f"{c.header_label} ({c.column_name.replace('_', ' ')}) in {t.table_name.replace('_', ' ')}"

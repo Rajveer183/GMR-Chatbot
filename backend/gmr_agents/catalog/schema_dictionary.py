@@ -41,7 +41,7 @@ def build() -> dict:
     from gmr_agents.catalog import business_rules
     from gmr_agents.retrieval import data_skeleton
     from gmr_agents.catalog.catalog import get_catalog
-    from gmr_agents.catalog.table_metadata import COLUMN_HINTS, TABLE_DESCRIPTIONS
+    from gmr_agents.catalog.table_metadata import CODE_ROUTED_TABLES, COLUMN_HINTS, TABLE_DESCRIPTIONS
 
     cards = {c["table"]: c for c in data_skeleton.load().get("tables") or []}
     topics = business_rules.topics()
@@ -55,6 +55,10 @@ def build() -> dict:
             ref = f"public.{name}" if t.engine == "postgres" else f"{t.database}.{name}"
             areas, rules = [], []
             for key, topic in topics.items():
+                # A code_routed topic (30 Nov 2026) feeds only its own new tables' entries: its rules name dim_meter /
+                # daily_usage too, and must not change those tables' dictionary text, index or prompt header.
+                if topic.get("code_routed") and name not in CODE_ROUTED_TABLES:
+                    continue
                 used = name in (topic.get("tables") or [])
                 lines = [r for r in topic.get("rules") or [] if name in str(r)]
                 if used or lines:
@@ -85,7 +89,8 @@ def build() -> dict:
                 "important_filters": [r for r in rules if any(w in str(r).lower() for w in ("where", "filter", "always", "never", "only", "="))][:6],
                 "business_rules": rules[:10],
                 "example_questions": [ex["q"][0] if isinstance(ex.get("q"), list) else ex.get("q")
-                                      for ex in examples if name in str(ex.get("sql", ""))][:6],
+                                      for ex in examples if name in str(ex.get("sql", ""))
+                                      and (name in CODE_ROUTED_TABLES or not business_rules._code_routed_example(ex))][:6],
             }
     data = {"built_at": datetime.now(timezone.utc).isoformat(), "global_rules": global_rules, "tables": tables}
     from gmr_agents.retrieval import knowledge_store

@@ -1,0 +1,89 @@
+# Domain knowledge: how the programme's measures drive each other (30 Nov 2026).
+#
+# Used ONLY by the rescue step (agents/sql_writer/rescue.py) for why / open-ended questions the normal plan could
+# not answer: it tells the planner which OTHER metrics (semantic_layer.yaml ids) to fetch beside the asked one, so
+# the answer can test each driver with figures. Nothing here is a fact about the data -- each line names something
+# to MEASURE; the answer only states a driver when its numbers show it.
+#
+#   <measure id>:
+#     words    words that point at it (matching only)
+#     drivers  [metric id, what to look for]   -- fetched as extra queries, same place / period
+#     action   the usual next step when a driver is confirmed (offered as a suggestion, never as a finding)
+
+measures:
+  installed_meters:
+    words: [installs, installations, installed, mi, pace, slow, lagging]
+    drivers:
+      - [mi_productivity, "fewer active technicians or fewer installs per technician-day in the same place / period"]
+      - [supplied_stock, "stock running out (remaining stock / daily pace) where installs fell"]
+      - [contracts, "sub-divisions near or past their contract balance (nothing left to install)"]
+    action: "move technicians or stock to the place where the fall is concentrated"
+  sat_progress:
+    words: [sat, sat %, sat completion, sat lower, sat behind]
+    drivers:
+      - [non_sat_ageing, "eligible meters waiting long for SAT (90+ days) -- a batching backlog"]
+      - [installed_meters, "recent installs not yet past the eligibility cutoff lower SAT % of MI but not of eligible"]
+      - [journey_days, "installation-to-SAT days longer than elsewhere"]
+    action: "raise the next SAT batch for the oldest eligible meters in the lagging place"
+  open_tickets:
+    words: [open tickets, complaints, backlog, o&m]
+    drivers:
+      - [non_comm_tickets, "share of open tickets that are never-comm / not-in-communication"]
+      - [discom_escalations, "tickets waiting on a discom decision (pending escalations)"]
+      - [om_productivity, "closures per technician-day falling"]
+      - [closed_tickets, "closures in the period lower than before"]
+    action: "clear the oldest band first; push pending discom escalations"
+  defect_rate:
+    words: [defect, defective, faulty, burnt, failures]
+    drivers:
+      - [defect_rate, "split by OEM and by defective type (burnt vs faulty) -- one OEM or one type driving it"]
+      - [installed_meters, "a smaller install base for the same OEM / month raises the rate"]
+      - [load_violation, "burnt meters where consumers draw above sanctioned load"]
+    action: "raise the OEM with the highest faulty rate for replacement / warranty review"
+  feeder_loss:
+    words: [loss, feeder loss, energy gap, at&c]
+    drivers:
+      - [mapping_audit, "consumers tagged to the wrong feeder (reassign / no data) distort the loss"]
+      - [theft_suspects, "theft-suspect meters on the high-loss feeders / circles"]
+      - [comm_failures, "silent consumer meters make the consumers' side look smaller"]
+      - [data_completeness, "partial-day readings on the feeder or its consumers"]
+    action: "fix mapping first (it changes the loss figure), then inspect theft suspects on the remaining high-loss feeders"
+  unused_stock_age:
+    words: [stock piling, old stock, unused stock, stock lying, warehouse]
+    drivers:
+      - [installed_meters, "the warehouse's project installing slower than before"]
+      - [supplied_stock, "supply arriving faster than it is consumed"]
+      - [unused_stock_age, "split by holder stage (warehouse / agency / supervisor / technician) and OEM / SKU -- stock stuck with a holder or of a type not in demand"]
+    action: "move the oldest stock of the in-demand SKU to the fastest-installing area"
+  revenue:
+    words: [revenue, receivables, overdue, collection, money, cash]
+    drivers:
+      - [receivables, "overdue (unpaid and past due) per stream and project"]
+      - [revenue_not_realised_age, "SAT-done meters whose revenue is not collected, by age"]
+      - [invoiced_meters, "SAT-done meters not yet invoiced"]
+      - [non_sat_ageing, "eligible meters not yet SAT (no revenue can start)"]
+    action: "chase the oldest overdue stream; invoice SAT-done meters still not invoiced"
+  comm_failures:
+    words: [communication, not communicating, silent meters, non comm]
+    drivers:
+      - [non_comm_tickets, "open tickets raised for them and their age"]
+      - [discom_escalations, "escalated non-comm tickets waiting for the discom"]
+      - [data_completeness, "partial-day meters (weak communication before going silent)"]
+    action: "assign the unassigned non-comm tickets in the worst area"
+  network_health:
+    words: [network health, healthy, meter network, technical health]
+    drivers:
+      - [comm_failures, "silent meters"]
+      - [data_completeness, "completeness %"]
+      - [reliability, "SAIDI / SAIFI"]
+      - [low_pf, "low power factor meters"]
+      - [dt_overload, "DTs above rating"]
+    action: "start with the worst of these against the other projects"
+  overall:
+    words: [going wrong, problems, focus, risks, worry, performing, overall, health check, status]
+    drivers:
+      - [installed_meters, "install pace: last 7 days vs the 7 before"]
+      - [non_sat_ageing, "eligible meters waiting 90+ days for SAT"]
+      - [open_tickets, "open tickets older than 60 days"]
+      - [receivables, "overdue money"]
+    action: "name the 2-3 worst figures against their own recent trend or the other projects"

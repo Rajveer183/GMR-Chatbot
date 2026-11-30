@@ -65,9 +65,13 @@ Guardrails (never break them):
 def _table_menu() -> str:
     # Names only, grouped by domain/engine: the topic menu already says what
     # each area holds, and this keeps the triage prompt small (free-tier TPM).
+    from gmr_agents.catalog.table_metadata import CODE_ROUTED_TABLES
+
     groups: dict[str, list[str]] = {}
     for domain in ("wfm", "mdm"):
         for t in get_catalog(domain).list_tables():
+            if t.table_name in CODE_ROUTED_TABLES:
+                continue  # meter_topic names them itself
             groups.setdefault(f"{domain}/{t.engine}", []).append(t.table_name)
     return "\n".join(f"[{g}] {', '.join(names)}" for g, names in groups.items())
 
@@ -169,6 +173,11 @@ def _parse_triage(d: dict, state: dict, model: str) -> dict:
         # routed to the MDM 'total anomalies detected' card, 3 stale months, first month called the start).
         kind, domain = "data", "wfm"
         d = {**d, "topics": ["installation", "om_closed_tickets"], "tables": []}
+    elif kind in {"data", "explain", "out_of_scope"} and (own := _own_words_topic(state["question"])):
+        # Self-contained (the message itself names the meter and the events / bill): the user's words go on as the
+        # question -- the rewrite kept turning 'what events did meter X record' into 'tamper events' (30 Nov live).
+        kind, domain = ("data" if kind == "out_of_scope" else kind), "mdm"
+        d = {**d, "question": state["question"], "topics": [own], "tables": meter_tables(state["question"], own)}
     elif kind in {"data", "explain", "out_of_scope"} and (mt := meter_topic(asked)):
         kind, domain = ("data" if kind == "out_of_scope" else kind), "mdm"
         d = {**d, "topics": [mt], "tables": meter_tables(asked, mt)}
@@ -189,7 +198,7 @@ def _parse_triage(d: dict, state: dict, model: str) -> dict:
         # Agra installs / SAT / defects answer came back domain 'mdm' with three WFM topics -> run on the MDM
         # catalog, WFM tables 'unknown', no answer). The topics -- and the tables it named -- decide.
         picked = business_rules.valid_topics(d.get("topics"))
-        if picked and ((set(picked) <= {"mdm_meter_master", "mdm_meter_readings"} and _WFM.search(asked))
+        if picked and ((set(picked) <= {"mdm_meter_master", "mdm_meter_readings", "mdm_meter_events", "mdm_meter_billing"} and _WFM.search(asked))
                        or (set(picked) <= {"mdm_autoindexing"} and _MI_CARD_RE.search(asked))):
             # The meter master / raw-readings topics are code-routed (meter_topic) and vetoed by WFM words; the
             # model picking them for 'Non SAT meters zone wise in Kashi' ran it on the MDM catalog (10 Nov retest).
@@ -394,13 +403,45 @@ _WFM = re.compile(r"\b(?:tickets?|complaints?|install\w*|sat\b|invoic\w*|stock|t
                   r"warehouse|replac\w*|defect\w*|agency|supervisor|pmpm|revenue|stage|stuck|custody)", re.I)
 
 
+# One meter's outages / event log (hes_silver.power_outage / meter_events, 30 Nov 2026). Checked before the card-word
+# veto ('outages' is a reliability-card word): a NAMED meter's outages are its events. The mapping audit's own outage
+# wording ('outage match', 'outage windows / log', 'go dark'), hidden-outage detectors, tamper wording (the tamper
+# cards have the meter's episodes) and the reliability indices stay with their cards.
+_EVENT_WORDS = re.compile(
+    r"\boutages?\b|\bpower (?:cuts?|failures?|fail|off|outages?)\b|\b(?:lost|lose|losing|loses) (?:power|supply)\b"
+    r"|\bno (?:power|supply|bijli)\b|\bwent off\b|\bsupply (?:off|cut|gone|failed)\b|\bblackouts?\b|\brestor\w*"
+    r"|\bbijli (?:gayi|gai|kat\w*)|\blight (?:gayi|gai)\b|\bevent ?logs?\b|\bmeter events?\b"
+    r"|\bevents?\b[^?]*\b(?:log(?:s|ged)?|record(?:s|ed)?|codes?)\b|\b(?:log(?:s|ged)?|record(?:s|ed)?)\b[^?]*\bevents?\b"
+    r"|\bevents? (?:of|for|on|by|from) (?:the |this |that )?(?:meter|consumer)\b|\bwhat events?\b"
+    r"|\b(?:low|over|high)[- ]?voltage events?\b|\blow pf events?\b|\bpower fail\w* events?\b", re.I)
+_EVENT_VETO = re.compile(
+    r"\bhidden\b|\bsaidi|\bsaifi|\bcaidi|\bcaifi|\bmaifi|\breliab|\brank\w*|\bmatch\b|\boutage (?:windows?|log)\b|\bdark\b"
+    r"|\breassign|\bcandidate|\bscored|\btamper(?!ed)\w*|\bmagnet\w*|\bcover open|\bepisodes?\b|\bsuspects?\b"
+    # The consumer-vs-feeder outage comparison (16 Nov), not one meter's own outage list.
+    r"|\bfeeders\b|\b\w?eeder[- ]?wise\b|\bsub[- ]?stations?\b|\bcompar\w*[^?]*\bfeeder|\bfeeder\b[^?]*\bcompar", re.I)
+
+
+def _own_words_topic(question: str) -> str | None:
+    """The code_routed meter topics (events / billing) decided on the user's OWN words: the rewrite can add a veto
+    word (30 Nov live: 'What events did meter AL0500006 record in October?' was rewritten 'What tamper events ...'
+    and answered from the tamper card -- no rows)."""
+    mt = meter_topic(question)
+    return mt if mt in ("mdm_meter_events", "mdm_meter_billing") else None
+
+
 def meter_topic(text: str) -> str | None:
-    """'mdm_meter_readings' / 'mdm_meter_master' / None. Checked BEFORE technical_topic() and _MAPPING_RE."""
+    """'mdm_meter_readings' / 'mdm_meter_master' / 'mdm_meter_events' / None. Checked BEFORE technical_topic() and
+    _MAPPING_RE."""
     if _DT_CONSUMERS.search(text) and not _DT_CONSUMERS_VETO.search(text) and not _WFM.search(text):
         return "mdm_meter_master"
+    if re.search(_ONE_METER, text, re.I) and _EVENT_WORDS.search(text) and not _EVENT_VETO.search(text) \
+            and not _WFM.search(text) and not _MAPPING_RE.search(text):
+        return "mdm_meter_events"
     if _WFM.search(text) or _CARD_WORDS.search(text) or _PF_CARD.search(text):
         return None
     one = re.search(_ONE_METER, text, re.I)
+    if one and (_BILLING_WORDS.search(text) or _BILLING_MONTH.search(text)):
+        return "mdm_meter_billing"
     if one and _READING_WORDS.search(text):
         return "mdm_meter_readings"
     if one and _MASTER_WORDS.search(text) and _MASTER_LEVEL.search(text):
@@ -410,9 +451,25 @@ def meter_topic(text: str) -> str | None:
     return None
 
 
+_BILLING_WORDS = re.compile(r"\bbill(?:s|ing|ed)?\b|\bpower[- ]on (?:hours?|duration|time)\b", re.I)
+# Monthly MD / consumption of May or June = the billing register (the official monthly MD; daily_usage has only six
+# June days); July = daily_usage.
+_BILLING_MONTH = re.compile(r"^(?!.*\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:may|june?)\b)(?!.*\b(?:may|june?)\s+\d{1,2}\b)"
+                            r"(?=.*(?:\b(?:in|of|for|during|last)\s+(?:may|june?)\b|\b(?:may|june?)\s+(?:2026|month)\b))(?=.*(?:\bmd\b|\b(?:max(?:imum)?|peak) demand\b|\bconsum\w*|\bunits\b"
+                            r"|\bkwh\b|\bused\b|\busage\b))", re.I | re.S)
+
+
 def meter_tables(text: str, topic: str) -> list[str]:
     if topic == "mdm_meter_master":
         return ["dim_meter", "dim_meter_replaced"]
+    if topic == "mdm_meter_events":
+        tables = (["meter_events"] if re.search(r"\bevents?\b|\blogs?\b|\bcodes?\b", text, re.I)
+                  else ["power_outage", "meter_events"])
+        if re.search(_CONSUMER_NO, text, re.I):
+            tables.append("dim_meter")
+        return tables
+    if topic == "mdm_meter_billing":
+        return ["billing", "dim_meter"] if re.search(_CONSUMER_NO, text, re.I) else ["billing"]
     half = re.search(r"half[- ]?hour|30[- ]?min|block|interval|\bvoltage\b|\bcurrent\b|phase|power factor|\bpf\b|peak|"
                      r"highest load|load (?:curve|profile)|\bprofile\b|at what time|kab|on \d{1,2}(?:st|nd|rd|th)?\b|"
                      r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}", text, re.I)
@@ -723,7 +780,7 @@ _FOLLOWUP_WORDS = {"that", "it", "this", "those", "these", "them", "same", "also
 def _card_key(text: str) -> tuple:
     topic = meter_topic(text) or technical_topic(text)
     return (topic, tuple(technical_tables(text, topic)) if topic and topic.startswith("mdm_") and topic not in
-            ("mdm_meter_readings", "mdm_meter_master") else ())
+            ("mdm_meter_readings", "mdm_meter_master", "mdm_meter_events", "mdm_meter_billing") else ())
 
 
 def _same_card(question: str, wordings) -> bool:

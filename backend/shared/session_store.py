@@ -64,6 +64,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _memory_only(session: dict) -> bool:
+    """Kept in memory, never written to the file or Redis, never listed or searched:
+    a temporary chat, or a new chat with no question asked yet (a draft -- it is saved
+    when its first question arrives, so an unused "New chat" never reaches the history)."""
+    return bool(session.get("temporary") or session.get("draft"))
+
+
 def _snippet(text: str, at: int, width: int = 90) -> str:
     """About `width` characters of `text` around position `at`, on one line."""
     start = max(0, at - width // 3)
@@ -142,14 +149,14 @@ class SessionStore:
             self._dirty.clear()
             parts = []
             for s in self._data["sessions"]:
-                if s.get("temporary"):  # temporary chats live in memory only, never on disk
+                if _memory_only(s):  # temporary chats and unused drafts never go to disk
                     continue
                 sid = s.get("session_id")
                 if sid not in self._frags:
                     self._frags[sid] = json.dumps(s, ensure_ascii=False, default=str)
                 parts.append(self._frags[sid])
             if len(self._frags) > len(parts):  # deleted sessions
-                live = {s.get("session_id") for s in self._data["sessions"] if not s.get("temporary")}
+                live = {s.get("session_id") for s in self._data["sessions"] if not _memory_only(s)}
                 self._frags = {k: v for k, v in self._frags.items() if k in live}
             folders = json.dumps(self._data.get("folders") or [], ensure_ascii=False, default=str)
         # Same bytes as json.dumps({"sessions": [...], "folders": [...]}) with its default separators.
@@ -190,7 +197,7 @@ class SessionStore:
     def _mirror_payload(self, session: dict) -> str | None:
         """The lean mirror text, built while the caller holds self._lock (a snapshot);
         None when Redis is unavailable."""
-        if session.get("temporary") or not redis_client.available():
+        if _memory_only(session) or not redis_client.available():
             return None
         messages = session.get("messages", [])[-config.REDIS_HISTORY_MAX_MESSAGES:]
         return json.dumps([self._lean_message(m) for m in messages], ensure_ascii=False, default=str)
@@ -214,7 +221,9 @@ class SessionStore:
     def create_session(self, session_name: str = "New Session", temporary: bool = False) -> dict:
         """A new chat. A temporary chat is kept in memory only: it is never written to the
         file or Redis, never listed or searched, and is gone once deleted, after
-        TEMP_IDLE_SECONDS idle, or when the server restarts. Follow-ups still work in it."""
+        TEMP_IDLE_SECONDS idle, or when the server restarts. Follow-ups still work in it.
+        A normal chat starts as a draft, held the same way until its first question
+        (append_message) saves it -- a chat nobody asked anything in is never stored."""
         with self._lock:
             data = self._read()
             session = {
@@ -225,10 +234,8 @@ class SessionStore:
                 "messages": [],
             }
             data["sessions"].insert(0, session)
-            if temporary:
-                session["temporary"] = True  # nothing to write
-            else:
-                self._write(data, session["session_id"])
+            # Nothing to write either way: a draft is saved by its first question.
+            session["temporary" if temporary else "draft"] = True
         return {
             "temporary": bool(temporary),
             "session_id": session["session_id"],
@@ -276,13 +283,14 @@ class SessionStore:
         return expired
 
     def purge_idle_temporary(self, now: datetime | None = None) -> list[str]:
-        """Drop temporary chats idle longer than TEMP_IDLE_SECONDS (memory only, no write)."""
+        """Drop temporary chats and unused drafts idle longer than TEMP_IDLE_SECONDS
+        (memory only, no write)."""
         cutoff = (now or datetime.now(timezone.utc)) - timedelta(seconds=TEMP_IDLE_SECONDS)
         with self._lock:
             data = self._read()
             gone = set()
             for s in data["sessions"]:
-                if s.get("temporary"):
+                if _memory_only(s):
                     try:
                         at = datetime.fromisoformat(s.get("updated_at") or "")
                     except ValueError:
@@ -302,7 +310,7 @@ class SessionStore:
         with self._lock:
             data = self._read()
             sessions = sorted(
-                (s for s in data["sessions"] if not s.get("temporary")),
+                (s for s in data["sessions"] if not _memory_only(s)),
                 key=lambda s: s.get("updated_at", ""), reverse=True,
             )
             return [self._summarize(s) for s in sessions]
@@ -361,7 +369,7 @@ class SessionStore:
                         elif not changes["archived"]:
                             session.pop("archived_at", None)
                         session["archived"] = bool(changes["archived"])
-                    if not session.get("temporary"):
+                    if not _memory_only(session):
                         self._write(data, session_id)
                     return self._summarize(session)
         return None
@@ -373,7 +381,7 @@ class SessionStore:
             data = self._read()
             counts: dict[str, int] = {}
             for s in data["sessions"]:
-                if s.get("folder_id") and not s.get("temporary"):
+                if s.get("folder_id") and not _memory_only(s):
                     counts[s["folder_id"]] = counts.get(s["folder_id"], 0) + 1
             return [{**f, "pinned": bool(f.get("pinned")), "pinned_at": f.get("pinned_at"),
                      "session_count": counts.get(f["folder_id"], 0)} for f in data.get("folders") or []]
@@ -442,7 +450,7 @@ class SessionStore:
         # Scan a snapshot outside the lock (~0.1 s over 7.5k chats) so a search never holds up
         # a question being answered; a message appended meanwhile just may not be matched.
         with self._lock:
-            snapshot = [s for s in self._read()["sessions"] if not s.get("temporary")]
+            snapshot = [s for s in self._read()["sessions"] if not _memory_only(s)]
         for session in snapshot:
             name = session.get("session_name") or ""
             texts = [(m.get("role"), m.get("content") or "") for m in session.get("messages", [])]
@@ -467,7 +475,7 @@ class SessionStore:
         with self._lock:
             data = self._read()
             before = len(data["sessions"])
-            temporary = any(s.get("temporary") for s in data["sessions"] if s.get("session_id") == session_id)
+            temporary = any(_memory_only(s) for s in data["sessions"] if s.get("session_id") == session_id)
             data["sessions"] = [
                 s for s in data["sessions"] if s.get("session_id") != session_id
             ]
@@ -528,7 +536,9 @@ class SessionStore:
                         "New Session",
                     ):
                         session["session_name"] = content.strip()[:60] or "New Session"
-                    if not session.get("temporary"):
+                    if role == "user":
+                        session.pop("draft", None)  # the first question saves the chat
+                    if not _memory_only(session):
                         self._write(data, session_id)
                     payload = self._mirror_payload(session)
                     break
@@ -548,7 +558,7 @@ class SessionStore:
                     if keep < len(messages):
                         del messages[max(keep, 0):]
                         session["updated_at"] = _now()
-                        if not session.get("temporary"):
+                        if not _memory_only(session):
                             self._write(data, session_id)
                     payload = self._mirror_payload(session)
                     break

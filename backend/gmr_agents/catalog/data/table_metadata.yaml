@@ -136,6 +136,17 @@ mdm_tables:
   hes_silver:
     - block_usage
     - daily_usage
+    # One meter's outage events, event log and billing register (added 30 Nov 2026) -- the dashboard's outage drill
+    # (HES-BACKEND-GMR hes_kpi_repo._outage_events_sql), the tamper / October-outage source (gmr-etl kpi_73,
+    # _common._event_log_outage_points) and the billing MD behind load_diversion / dt_peak_loading (kpi_60 / 64).
+    # power_outage / meter_events need meter_no + a literal date range (entity_check._meter_reading_problems).
+    - power_outage
+    - meter_events
+    - billing
+
+# Reached only through triage code (meter_topic sets them as the question's tables): kept out of the triage TABLES
+# menu and the table / column retrieval indexes, so no other question's prompt grows or re-ranks (30 Nov 2026).
+code_routed_tables: [power_outage, meter_events, billing]
 
 wfm_tables:
   gmr_wfm_silver:
@@ -802,6 +813,31 @@ column_hints:
     minus earlier reading, / 1000 = kWh.
   "dim_meter.consumer_id": >-
     Consumer (account) number as text; may carry leading zeros -- match regexp_replace(TRIM(consumer_id), '^0+', '').
+  # ---- 30 Nov 2026: outage events, event log, billing register ----
+  "power_outage.occurrence_date": >-
+    PACKED text list of the day's outage starts, IST, '[14-07-2026 11:30:32, 14-07-2026 14:46:34]' ('[]' = none):
+    UNNEST(split(regexp_replace(x, '^\s*\[|\]\s*$', ''), ',')) then date_parse(trim(t), '%d-%m-%Y %H:%i:%s').
+  "power_outage.restoration_date": >-
+    PACKED list of restorations (same format). Does NOT line up with occurrence_date by position -- pair each start
+    with the next restoration (see the topic rule), never element i with element i.
+  "power_outage.event_type": "The day's total-outage band ('<1 Hour', '1-5 Hour', ... 'Cross-Day-Outage'), not one outage's type."
+  "power_outage.data_date": Partition column (IST day of the row). Always meter_no + a date range of at most a month.
+  "meter_events.event_code": >-
+    IS 15959 event code: 101 power failure start / 102 restored; 9/10 low voltage, 7/8 over voltage, 205/206 low PF,
+    69/70 earth load, 207/208 neutral missing; odd = occurrence, even = restoration. Unknown codes have event_type NULL.
+  "meter_events.event_ts_ist": >-
+    Event time already in IST (Athena prints it with a 'UTC' label -- the wall clock is IST): CAST(event_ts_ist AS
+    timestamp) or format_datetime(event_ts_ist, 'yyyy-MM-dd HH:mm:ss'). Never add 5:30.
+  "meter_events.data_date": Partition column (IST day). Always meter_no + a date range of at most a month (~2.3 GB a meter-month in Oct 2026).
+  "billing.data_date": >-
+    The billing file's CLOSE date, the 1st of the NEXT month: month M's bill (its MD, its consumption) is the row
+    dated M+1 -- data_date = DATE '2026-07-01' is JUNE 2026's bill, DATE '2026-06-01' is May's. Only these two exist.
+  "billing.md_w_import": "Billing-period maximum demand in W (VARCHAR: TRY_CAST(md_w_import AS DOUBLE) / 1000 = kW); NULL / '' / 0 = no MD. At md_w_date_time."
+  "billing.md_va_import": "Billing-period maximum demand in VA (/ 1000 = kVA) at md_va_date_time. DT / feeder / CT meters: x MF (dim_meter.mf)."
+  "billing.wh_import": "Cumulative kWh register in Wh at the close date (DOUBLE; = cum_active_energy_import, which is VARCHAR): consumption of month M = row M+1 minus row M, / 1000."
+  "billing.billing_power_on_d": "VARCHAR minutes the meter was powered in the billing period: TRY_CAST(x AS DOUBLE) / 60 = hours (a 30-day month has 720 h)."
+  "billing.pf_for_billing_period": "VARCHAR average power factor of the billing period: TRY_CAST(x AS DOUBLE) (0-1)."
+  "billing.cluster": "Unreliable ('all' / 'unknown' for ~1M meters): take project / zone from hes_gold.dim_meter, never filter this."
 
 # Deterministic label overrides for a handful of columns whose raw name
 # reads badly once title-cased into a KPI/table-header label (see
@@ -971,8 +1007,23 @@ table_descriptions:
     no data = SUM FILTER (verdict = ...); substations = COUNT(DISTINCT sub_station). No project column (project =
     its zones).
   # hes_silver
-  billing: 'Per-meter billing-cycle record: cumulative energy (import/export, tariff-zone-wise) and max-demand readings.'
-  power_outage: Per-meter individual power-outage event records (start, end, duration, category).
+  billing: >-
+    Billing register, ONE row per meter per billing file (7.6M rows, cheap): data_date = the file's close date, the
+    1st of the NEXT month (DATE '2026-07-01' = June 2026's bill, DATE '2026-06-01' = May's; nothing else). Cumulative
+    kWh / kVAh registers in Wh / VAh (cum_active_energy_import = wh_import), md_w_import (W, VARCHAR) at
+    md_w_date_time, md_va_import (VA) at md_va_date_time, pf_for_billing_period, billing_power_on_d (minutes powered),
+    meter_type 'consumer' / 'dtr' / 'feeder'. The source of the dashboard's billing MD.
+  power_outage: >-
+    HES outage report, ONE row per meter per IST day (data_date) that PACKS the day's outages into text lists:
+    occurrence_date / restoration_date '[dd-mm-yyyy hh:mi:ss, ...]' (IST), duration '[hh:mi:ss, ...]',
+    total_outage_duration (day total, hh:mi:ss), event_type = day band. ~0.1 GB a meter-week: always meter_no + a date
+    range of at most a month. Days: Jun 3-8 (Agra / DVVNL only), Jul 5-8, 13-16, 20-23 2026; nothing after 23 Jul.
+  meter_events: >-
+    The meters' own event log (IS 15959, from HES backups), ONE row per logged event: event_code, event_type (text,
+    NULL for unknown codes), event_category, event_ts_ist (IST), voltage / current / power_factor at the event,
+    cumulative_energy_kwh_import. Kashi (PUVVNL: Varanasi I / II, Azamgarh) ONLY; October 2026 complete, 1-5 Nov
+    partial, earlier months only meters read late. 434M rows, ~2.3 GB a meter-month: always meter_no + a date range
+    of at most a month.
   dim_installation: Per-meter installation/location dimension table (network hierarchy, sanctioned load, GPS coordinates).
   # gmr_wfm_silver -- complaints/tickets, installations, assets
   unified_complaints: >-

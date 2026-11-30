@@ -1,5 +1,5 @@
 {
-  "built_at": 1795683259.287585,
+  "built_at": 1796016768.4621537,
   "allowlist": [
     "gmr_wfm_silver.sat_meter_mappings",
     "gmr_wfm_silver.sat_milestones",
@@ -51,7 +51,7 @@
       "table_name": "unified_complaints",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 54861,
+      "row_count": 54950,
       "engine": "athena",
       "columns": [
         {
@@ -702,7 +702,7 @@
       "table_name": "unified_active_complaints",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 538672,
+      "row_count": 663302,
       "engine": "athena",
       "columns": [
         {
@@ -1153,7 +1153,7 @@
       "table_name": "unified_installations",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 4380327,
+      "row_count": 4392753,
       "engine": "athena",
       "columns": [
         {
@@ -1892,7 +1892,7 @@
       "table_name": "unified_smart_meter_asset",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 4340462,
+      "row_count": 4350963,
       "engine": "athena",
       "columns": [
         {
@@ -2375,7 +2375,7 @@
       "table_name": "unified_smart_meter_inventory",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 4563511,
+      "row_count": 4576031,
       "engine": "athena",
       "columns": [
         {
@@ -2882,7 +2882,7 @@
       "table_name": "unified_decommissioned_meter",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 3289202,
+      "row_count": 3295675,
       "engine": "athena",
       "columns": [
         {
@@ -3220,7 +3220,7 @@
       "table_name": "unified_discom_meter_asset",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 10613143,
+      "row_count": 10613163,
       "engine": "athena",
       "columns": [
         {
@@ -3926,7 +3926,7 @@
       "table_name": "unified_indexing",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 4596218,
+      "row_count": 4607229,
       "engine": "athena",
       "columns": [
         {
@@ -4448,7 +4448,7 @@
       "table_name": "unified_non_qc_complaints",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 329846,
+      "row_count": 330070,
       "engine": "athena",
       "columns": [
         {
@@ -5480,7 +5480,7 @@
       "table_name": "unified_discom_escalations",
       "database": "gmr_wfm_silver",
       "domain": "wfm",
-      "row_count": 60770,
+      "row_count": 62445,
       "engine": "athena",
       "columns": [
         {
@@ -5882,7 +5882,7 @@
       "table_name": "gold_meter_installation_pending_stage_snapshot",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 118,
+      "row_count": 116,
       "engine": "postgres",
       "columns": [
         {
@@ -6009,7 +6009,7 @@
       "table_name": "gold_mi_installation_day_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 609905,
+      "row_count": 611837,
       "engine": "postgres",
       "columns": [
         {
@@ -6247,7 +6247,7 @@
       "table_name": "gold_mi_installation_month_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 100678,
+      "row_count": 100833,
       "engine": "postgres",
       "columns": [
         {
@@ -6485,7 +6485,7 @@
       "table_name": "gold_om_technician_productivity_day_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 271033,
+      "row_count": 271334,
       "engine": "postgres",
       "columns": [
         {
@@ -6636,7 +6636,7 @@
       "table_name": "gold_om_technician_productivity_month_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 78592,
+      "row_count": 78596,
       "engine": "postgres",
       "columns": [
         {
@@ -6787,7 +6787,7 @@
       "table_name": "gold_mi_technician_productivity_day_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 2646729,
+      "row_count": 2659262,
       "engine": "postgres",
       "columns": [
         {
@@ -6939,7 +6939,7 @@
       "table_name": "gold_mi_technician_productivity_month_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 400705,
+      "row_count": 401409,
       "engine": "postgres",
       "columns": [
         {
@@ -7091,7 +7091,7 @@
       "table_name": "gold_mi_productivity_trend_month_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 763016,
+      "row_count": 764897,
       "engine": "postgres",
       "columns": [
         {
@@ -7235,7 +7235,7 @@
       "table_name": "gold_om_open_ageing_snapshot",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 34140,
+      "row_count": 34483,
       "engine": "postgres",
       "columns": [
         {
@@ -7406,7 +7406,7 @@
       "table_name": "gold_non_sat_ageing_snapshot",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 1571,
+      "row_count": 1575,
       "engine": "postgres",
       "columns": [
         {
@@ -7526,7 +7526,7 @@
       "table_name": "gold_meter_defect_event_day_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 41368,
+      "row_count": 41450,
       "engine": "postgres",
       "columns": [
         {
@@ -7707,7 +7707,7 @@
       "table_name": "gold_meter_inventory_event_day_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 298805,
+      "row_count": 300857,
       "engine": "postgres",
       "columns": [
         {
@@ -7911,7 +7911,7 @@
       "table_name": "gold_meter_inventory_event_month_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 36682,
+      "row_count": 36820,
       "engine": "postgres",
       "columns": [
         {
@@ -8115,7 +8115,7 @@
       "table_name": "gold_inventory_monthly_balance",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 25596,
+      "row_count": 25678,
       "engine": "postgres",
       "columns": [
         {
@@ -8260,7 +8260,7 @@
       "table_name": "gold_inventory_unutilized_stock_snapshot",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 2741,
+      "row_count": 2761,
       "engine": "postgres",
       "columns": [
         {
@@ -8600,7 +8600,7 @@
       "table_name": "gold_meter_revenue_pending_stage_snapshot",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 3033,
+      "row_count": 3040,
       "engine": "postgres",
       "columns": [
         {
@@ -8858,7 +8858,7 @@
       "table_name": "gold_mi_sat_invoice_day_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 528111,
+      "row_count": 529683,
       "engine": "postgres",
       "columns": [
         {
@@ -9036,7 +9036,7 @@
       "table_name": "gold_mi_sat_invoice_snapshot",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 15998,
+      "row_count": 16014,
       "engine": "postgres",
       "columns": [
         {
@@ -9322,7 +9322,7 @@
           "sql_type": "jsonb",
           "header_label": "Monthly Installations",
           "sample_values": [
-            "[{'count': 320929, 'month': '2025-12'}, {'count': 406285, 'month': '2026-01'}, {'count': 342049, 'month': '2026-02'}, {'count': 305310, 'month': '2026-03'}, {'count': 159559, 'month': '2026-04'}, {'count': 57333, 'month': '2026-05'}, {'count': 78028, 'month': '2026-06'}, {'count': 79873, 'month': '2026-07'}, {'count': 45732, 'month': '2026-08'}, {'count': 67686, 'month': '2026-09'}, {'count': 107355, 'month': '2026-10'}, {'count': 62366, 'month': '2026-11'}]"
+            "[{'count': 320929, 'month': '2025-12'}, {'count': 406285, 'month': '2026-01'}, {'count': 342049, 'month': '2026-02'}, {'count': 305310, 'month': '2026-03'}, {'count': 159559, 'month': '2026-04'}, {'count': 57333, 'month': '2026-05'}, {'count': 78028, 'month': '2026-06'}, {'count': 79873, 'month': '2026-07'}, {'count': 45732, 'month': '2026-08'}, {'count': 67687, 'month': '2026-09'}, {'count': 107355, 'month': '2026-10'}, {'count': 74791, 'month': '2026-11'}]"
           ]
         },
         {
@@ -9332,7 +9332,7 @@
           "sql_type": "jsonb",
           "header_label": "Monthly Remaining Stock",
           "sample_values": [
-            "[{'count': 364069, 'month': '2025-12'}, {'count': 262660, 'month': '2026-01'}, {'count': 289178, 'month': '2026-02'}, {'count': 441695, 'month': '2026-03'}, {'count': 386532, 'month': '2026-04'}, {'count': 333503, 'month': '2026-05'}, {'count': 247930, 'month': '2026-06'}, {'count': 160425, 'month': '2026-07'}, {'count': 165528, 'month': '2026-08'}, {'count': 133205, 'month': '2026-09'}, {'count': 116268, 'month': '2026-10'}, {'count': 128344, 'month': '2026-11'}]"
+            "[{'count': 364067, 'month': '2025-12'}, {'count': 262656, 'month': '2026-01'}, {'count': 289173, 'month': '2026-02'}, {'count': 441690, 'month': '2026-03'}, {'count': 386525, 'month': '2026-04'}, {'count': 333497, 'month': '2026-05'}, {'count': 247927, 'month': '2026-06'}, {'count': 160422, 'month': '2026-07'}, {'count': 165525, 'month': '2026-08'}, {'count': 133202, 'month': '2026-09'}, {'count': 116262, 'month': '2026-10'}, {'count': 128351, 'month': '2026-11'}]"
           ]
         },
         {
@@ -9352,7 +9352,7 @@
           "sql_type": "jsonb",
           "header_label": "Revenue Realized Stage Ageing",
           "sample_values": [
-            "[{'stage': 'inventory_to_agency', 'meter_count': 566, 'average_days': 114.42}, {'stage': 'agency_to_supervisor', 'meter_count': 566, 'average_days': 36.86}, {'stage': 'supervisor_to_technician', 'meter_count': 566, 'average_days': 0.3}, {'stage': 'technician_to_installation', 'meter_count': 566, 'average_days': 1.44}, {'stage': 'installation_to_sat', 'meter_count': 0, 'average_days': 0.0}, {'stage': 'sat_to_revenue_realized', 'meter_count': 0, 'average_days': 0.0}, {'stage': 'total_journey', 'meter_count': 0, 'average_days': 0.0}]"
+            "[{'stage': 'inventory_to_agency', 'meter_count': 584, 'average_days': 115.88}, {'stage': 'agency_to_supervisor', 'meter_count': 584, 'average_days': 38.13}, {'stage': 'supervisor_to_technician', 'meter_count': 584, 'average_days': 0.32}, {'stage': 'technician_to_installation', 'meter_count': 584, 'average_days': 1.46}, {'stage': 'installation_to_sat', 'meter_count': 0, 'average_days': 0.0}, {'stage': 'sat_to_revenue_realized', 'meter_count': 0, 'average_days': 0.0}, {'stage': 'total_journey', 'meter_count': 0, 'average_days': 0.0}]"
           ]
         },
         {
@@ -9370,7 +9370,7 @@
           "sql_type": "jsonb",
           "header_label": "Remaining Stock By Meter Type",
           "sample_values": [
-            "[{'count': 64807, 'label': '1-PH Consumer', 'meter_type': '1PH-Consumer_meter'}, {'count': 45686, 'label': 'DT', 'meter_type': '3PLTCTSM'}, {'count': 8245, 'label': '3-PH Consumer', 'meter_type': '3PH-Consumer_meter'}, {'count': 5917, 'label': 'HTCT Consumer', 'meter_type': 'HTCT-Consumer_meter'}, {'count': 3387, 'label': 'LTCT Consumer', 'meter_type': 'LTCT-Consumer_meter'}, {'count': 302, 'label': 'FEEDER', 'meter_type': 'HTCTPTSM'}]"
+            "[{'count': 66112, 'label': '1-PH Consumer', 'meter_type': '1PH-Consumer_meter'}, {'count': 45069, 'label': 'DT', 'meter_type': '3PLTCTSM'}, {'count': 7705, 'label': '3-PH Consumer', 'meter_type': '3PH-Consumer_meter'}, {'count': 5847, 'label': 'HTCT Consumer', 'meter_type': 'HTCT-Consumer_meter'}, {'count': 3320, 'label': 'LTCT Consumer', 'meter_type': 'LTCT-Consumer_meter'}, {'count': 298, 'label': 'FEEDER', 'meter_type': 'HTCTPTSM'}]"
           ]
         }
       ],
@@ -10015,7 +10015,7 @@
       "table_name": "gold_om_closed_tickets_day_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 265272,
+      "row_count": 265526,
       "engine": "postgres",
       "columns": [
         {
@@ -10187,7 +10187,7 @@
       "table_name": "gold_om_meter_complaints_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 513142,
+      "row_count": 544792,
       "engine": "postgres",
       "columns": [
         {
@@ -10349,7 +10349,7 @@
       "table_name": "gold_om_open_ticket_detail_snapshot",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 61754,
+      "row_count": 59454,
       "engine": "postgres",
       "columns": [
         {
@@ -10555,7 +10555,7 @@
       "table_name": "gold_om_discom_escalation_snapshot",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 9346,
+      "row_count": 9408,
       "engine": "postgres",
       "columns": [
         {
@@ -10751,7 +10751,7 @@
       "table_name": "gold_om_hhu_reading_day_agg",
       "database": "gmr-wfm",
       "domain": "wfm",
-      "row_count": 5234,
+      "row_count": 5294,
       "engine": "postgres",
       "columns": [
         {

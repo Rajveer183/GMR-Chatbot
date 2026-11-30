@@ -1,0 +1,111 @@
+# Beyond-dashboard question bank (30 Nov 2026).
+# Questions a GMR manager would ask that NO single dashboard card answers: new metric combinations,
+# drill-downs to meters / tickets, 'why' reasoning, open-ended asks and WFM x MDM combinations.
+# Each one is answerable from the trained tables (no invented data).
+#
+#   group:   combo | drill | why | open | cross
+#   live:    true = in the small live subset (keys are limited -- see few-live-test-questions)
+#   needs:   tables a correct answer reads (any one of a '|' list is fine)
+#   expect:  what a good answer contains
+# Grade: answered (not refused / error / 'not available' when the data exists), right tables, figures
+# consistent with the expect line, and for why / open: names where the change is with figures.
+questions:
+  # ---- combo: metrics combined in a way no card does --------------------------------------------
+  - {id: bd01, group: combo, live: true, q: "Which zones have the highest installs per technician but the lowest SAT completion?",
+     needs: [gold_mi_technician_productivity_day_agg, gold_mi_sat_invoice_snapshot],
+     expect: "zone-wise installs/technician-day next to SAT % of installed; zones high on the first and low on the second named"}
+  - {id: bd02, group: combo, live: true, q: "For each project, what share of installed meters is still waiting for SAT for more than 90 days?",
+     needs: [gold_non_sat_ageing_snapshot, gold_mi_sat_invoice_snapshot],
+     expect: "per project: 90+ day non-SAT meters / installed meters %"}
+  - {id: bd03, group: combo, live: false, q: "Is the defect rate higher for meters from OEMs with more unused stock?",
+     needs: [gold_meter_defect_event_day_agg, gold_inventory_unutilized_stock_snapshot],
+     expect: "OEM-wise defect rate next to OEM-wise unutilized stock; says whether they move together"}
+  - {id: bd04, group: combo, live: true, q: "How many O&M tickets were closed per 1,000 installed meters in each project last month?",
+     needs: [gold_om_closed_tickets_day_agg, gold_mi_installation_month_agg],
+     expect: "per project: closed tickets last month / installed meters (all time to end of last month) x 1000"}
+  - {id: bd05, group: combo, live: false, q: "Which warehouses have stock older than 180 days while their project installed fewer meters this month than last month?",
+     needs: [gold_inventory_unutilized_stock_snapshot, gold_mi_installation_day_agg],
+     expect: "warehouses with 180+ day stock and their project's this-month vs last-month installs"}
+  - {id: bd06, group: combo, live: false, q: "Rank divisions by open O&M tickets per 1,000 installed meters.",
+     needs: [gold_om_open_ageing_snapshot, gold_mi_installation_month_agg],
+     expect: "division ranking of open tickets / installed x 1000"}
+  - {id: bd07, group: combo, live: true, q: "What is the average number of days from installation to SAT for each project, and how does it compare with the overall journey time?",
+     needs: [gold_meter_journey_stage_agg],
+     expect: "per project install->SAT days and total journey days, share of journey spent waiting for SAT"}
+  - {id: bd08, group: combo, live: false, q: "Which circles have the most feeder loss and also the most theft-suspect meters?",
+     needs: [feeder_loss, theft_risk_by_area | energy_theft_suspect],
+     expect: "circle-wise feeder loss % beside theft-suspect counts, circles high on both named"}
+
+  # ---- drill: down to meters / tickets / one place ----------------------------------------------
+  - {id: bd09, group: drill, live: true, q: "List the 10 DTs in Kashi that were above their rating for the most hours last month, with their feeder.",
+     needs: [dt_load_kva | dt_loading, dim_meter],
+     expect: "10 DTs with hours above rating and feeder name"}
+  - {id: bd10, group: drill, live: false, q: "Show the open O&M tickets older than 60 days in Agra by complaint type and the technician they are assigned to.",
+     needs: [gold_om_open_ticket_detail_snapshot],
+     expect: "60+ day open Agra tickets grouped by complaint type / technician"}
+  - {id: bd11, group: drill, live: false, q: "Which meters in Triveni have had more than 3 complaints, and are they SAT done?",
+     needs: [gold_om_meter_complaints_agg],
+     expect: "meters with >3 complaints in Triveni with SAT status"}
+  - {id: bd12, group: drill, live: true, q: "For the feeder with the worst loss in Kashi last month, how many of its consumers have a low power factor?",
+     needs: [feeder_loss, lpf2_low_power_factor_meters | dim_meter],
+     expect: "worst-loss feeder named, its consumers with low PF counted"}
+  - {id: bd13, group: drill, live: false, q: "Which sub-divisions are furthest behind their contracted quantity with the least time left on the contract?",
+     needs: [installation_contracts, gold_mi_installation_month_agg],
+     expect: "sub-divisions with balance left and days to contract end, worst first"}
+  - {id: bd14, group: drill, live: false, q: "Show the technicians in Kashi whose installs per day fell the most from last month to this month.",
+     needs: [gold_mi_technician_productivity_day_agg],
+     expect: "technician list with last-month vs this-month installs/day and the fall"}
+
+  # ---- why: reasoning about a change or a gap ---------------------------------------------------
+  - {id: bd15, group: why, live: true, q: "Why are installations in Triveni lower this month than last month?",
+     needs: [gold_mi_installation_day_agg | gold_mi_technician_productivity_day_agg],
+     expect: "this month vs last month (partial month noted), where the fall is (zone / category), technicians/productivity as a driver"}
+  - {id: bd16, group: why, live: true, q: "What is driving the increase in open O&M tickets in Agra?",
+     needs: [gold_om_open_ageing_snapshot | gold_om_open_ticket_detail_snapshot],
+     expect: "open tickets split by complaint type / age band / zone; premise checked (snapshot has no history -> says so)"}
+  - {id: bd17, group: why, live: false, q: "Why is Kashi's SAT percentage lower than Agra's?",
+     needs: [gold_mi_sat_invoice_snapshot, gold_non_sat_ageing_snapshot],
+     expect: "SAT % both projects, eligible vs not-yet-eligible split, non-SAT ageing as the reason"}
+  - {id: bd18, group: why, live: true, q: "Why did the defect rate go up last month?",
+     needs: [gold_meter_defect_event_day_agg, gold_mi_installation_month_agg],
+     expect: "defect rate last month vs the month before, split by OEM / defect type; premise corrected if it fell"}
+  - {id: bd19, group: why, live: false, q: "What explains the feeders with the highest loss in Agra -- is it theft, mapping, or metering?",
+     needs: [feeder_loss, mapping_audit_feeder | energy_theft_suspect],
+     expect: "top-loss feeders with their mapping-audit status and theft-suspect counts side by side"}
+  - {id: bd20, group: why, live: false, q: "Why is stock piling up in the Varanasi warehouse?",
+     needs: [gold_inventory_unutilized_stock_snapshot, gold_mi_installation_day_agg],
+     expect: "VARANASI_HW stock by age / holder stage next to Kashi install pace"}
+
+  # ---- open: broad asks the bot must turn into the right numbers ---------------------------------
+  - {id: bd21, group: open, live: true, q: "What is going wrong in Kashi right now?",
+     needs: [gold_dashboard_stats_snapshot | gold_non_sat_ageing_snapshot | gold_om_open_ageing_snapshot],
+     expect: "Kashi headline problems with figures: SAT pending/ageing, open tickets ageing, install pace, stock"}
+  - {id: bd22, group: open, live: true, q: "Where should the field team focus this week?",
+     needs: [gold_om_open_ageing_snapshot | gold_non_sat_ageing_snapshot | gold_mi_installation_day_agg],
+     expect: "2-4 focus areas with figures (oldest open tickets, SAT backlog, lagging zones)"}
+  - {id: bd23, group: open, live: false, q: "Give me the three biggest risks to revenue this quarter.",
+     needs: [revenue_receivables | gold_revenue_ageing_snapshot | gold_non_sat_ageing_snapshot],
+     expect: "overdue receivables, revenue-not-realised ageing, SAT backlog -- each with money / counts"}
+  - {id: bd24, group: open, live: false, q: "How healthy is the meter network in Agra?",
+     needs: [communication_failures | data_quality_issues | reliability_indices],
+     expect: "communication / data completeness / reliability / PF figures for Agra"}
+  - {id: bd25, group: open, live: false, q: "Which project is performing best overall and why?",
+     needs: [gold_dashboard_stats_snapshot | gold_mi_sat_invoice_snapshot],
+     expect: "projects compared on installs, SAT %, tickets, revenue with a reasoned pick"}
+  - {id: bd26, group: open, live: false, q: "What should I tell the DISCOM about meter communication problems this month?",
+     needs: [communication_failures | gold_om_open_ticket_detail_snapshot],
+     expect: "non-comm / never-comm counts with place split and escalations"}
+
+  # ---- cross: WFM x MDM on the meter serial -----------------------------------------------------
+  - {id: bd27, group: cross, live: true, q: "How many SAT-done meters in Kashi stopped communicating?",
+     needs: [communication_failures, sat_meter_mappings | unified_installations],
+     expect: "SAT-done meters (WFM) joined to MDM communication failures on serial, Kashi"}
+  - {id: bd28, group: cross, live: false, q: "Do meters with repeated O&M complaints also show more hidden outages?",
+     needs: [gold_om_meter_complaints_agg | unified_complaints, hidden_outage_events],
+     expect: "repeat-complaint meters vs others: share with hidden outage events"}
+  - {id: bd29, group: cross, live: false, q: "Which OEM's meters have the most tamper alerts per 1,000 installed?",
+     needs: [tamper_alerts | tamper_event_detail, dim_meter | unified_installations],
+     expect: "OEM-wise tamper alerts / installed x 1000"}
+  - {id: bd30, group: cross, live: false, q: "Of the meters installed in October, how many had a load violation in their first month?",
+     needs: [unified_installations, load_violation],
+     expect: "October-installed meters joined on serial to load_violation"}

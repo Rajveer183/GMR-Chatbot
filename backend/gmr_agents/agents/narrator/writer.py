@@ -156,7 +156,8 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
     analysis = _stats.analyse(state["question"] + " || " + str(triage["question"]), result.get("result"),
                               extras=[ex.get("result") for ex in extras or []])
     lined = ""
-    if triage.get("cross_domain") and extras:
+    if (triage.get("cross_domain") or triage.get("decomposed")) and extras:
+        # decomposed = the rescue re-plan answered one metric per query (agents/sql_writer/rescue.py)
         lined = _stats.line_up(result.get("result"), [ex.get("result") for ex in extras])
         if lined:
             parts.append(lined)

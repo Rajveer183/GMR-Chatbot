@@ -68,11 +68,20 @@ def _retry_or_give_up(state: AgentState) -> Literal["controller", "give_up", "st
     err = state.get("last_error") or {}
     if err.get("kind") in ("connectivity", "db_query_limit"):
         return "give_up"                       # database unreachable / query budget spent: retrying cannot help
-    if repeated_error(state):
-        return "give_up"                       # loop guard: same error twice in a row -- a third try won't differ
-    if limits.retries_exhausted(state.get("attempt", 0)):
-        return "give_up"
+    if repeated_error(state) or limits.retries_exhausted(state.get("attempt", 0)):
+        # loop guard (same error twice in a row) / retries spent: give up -- except ONE rescue re-plan with the
+        # semantic layer (agents/sql_writer/rescue.py, RESCUE_ENABLED=1) before the refusal.
+        return "controller" if rescue_due(state) else "give_up"
     return "controller"                        # bounded retry with the structured error in state
+
+
+def rescue_due(state: AgentState) -> bool:
+    """A failing question gets the rescue re-plan once (only when RESCUE_ENABLED=1)."""
+    from gmr_agents.agents.sql_writer import rescue
+    triage = state.get("triage") or {}
+    if not rescue.enabled() or state.get("rescued") or triage.get("source") == "router" or state.get("status") == "busy":
+        return False
+    return bool(rescue.section(state.get("question") or "", triage))  # nothing in the semantic layer -> no extra call
 
 
 def after_validate(state: AgentState) -> Literal["execute", "controller", "give_up", "step_limit"]:

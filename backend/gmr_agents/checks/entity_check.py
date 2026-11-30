@@ -437,6 +437,68 @@ _PROJECT_ZONES = {"agra": ("agra", "aligarh", "etah", "firozabad", "mathura"),
 _SILVER_READINGS = re.compile(r"\bhes_silver\.(block_usage|daily_usage)\b(?!\$)", re.I)
 
 
+_SILVER_EVENTS = re.compile(r"\bhes_silver\.(power_outage|meter_events)\b(?!\$)", re.I)
+_SILVER_BILLING = re.compile(r"\bhes_silver\.billing\b(?!\$)", re.I)
+_MONTH_NO = {"may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8}
+
+
+def _event_billing_problems(question: str, low: str) -> list[str]:
+    """hes_silver.power_outage (~0.1 GB a meter-week) / meter_events (~2.3 GB a meter-month): one meter and at most a
+    month, both partitioned only by discom_code + data_date. hes_silver.billing: small, but month M's bill is the file
+    dated M+1 (30 Nov 2026)."""
+    from datetime import date
+    problems: list[str] = []
+    for t in sorted(set(_SILVER_EVENTS.findall(low))):
+        if not re.search(r"\bmeter_no\s*(?:=\s*'|in\s*\(\s*'|in\s*\(\s*select\s+meter_no\s+from\s+hes_gold\.dim_meter\b)", low):
+            problems.append(f"hes_silver.{t} is huge: filter meter_no = '<serial>' (or meter_no IN (SELECT meter_no FROM "
+                            "hes_gold.dim_meter WHERE consumer_id = ...)) -- never a place filter instead; fleet outage "
+                            "counts are the reliability card (hes_gold.outage_ranking)")
+        days = re.findall(r"date\s*'(\d{4}-\d{2}-\d{2})'", low)
+        if not re.search(r"\bdata_date\s*(?:=|between\b|>=|>|<=|<|in\s*\()", low) or not days:
+            problems.append(f"hes_silver.{t}: pin data_date with DATE literals (no date asked = July 2026 on power_outage, "
+                            "October 2026 on meter_events), plus one day after for the restoration")
+        elif (date.fromisoformat(max(days)) - date.fromisoformat(min(days))).days > 32:
+            problems.append(f"hes_silver.{t}: at most one month per query (plus one day for the restoration)")
+        if re.search(r"select\s+\*", low):
+            problems.append(f"hes_silver.{t}: name the columns (no SELECT *): every extra column is scanned")
+        if re.search(r"\bmax\s*\(\s*data_date\s*\)", low):
+            problems.append(f"hes_silver.{t}: never MAX(data_date) over the table (full scan)")
+        if t == "power_outage":
+            # A July window reads up to 1 Aug (the restoration day after the last start).
+            if days and max(days) > "2026-08-01" and "meter_events" not in low:
+                problems.append("hes_silver.power_outage ends 23 Jul 2026: August 2026 onwards = hes_silver.meter_events "
+                                "event_code 101 / 102 (Kashi meters only)")
+            if re.search(r"\bcast\s*\(\s*(?:occurrence_date|restoration_date|duration)\b", low) \
+                    or (re.search(r"\b(?:occurrence_date|restoration_date)\b|\bcount\s*\(\s*\*", low) and "unnest" not in low):
+                problems.append("power_outage occurrence_date / restoration_date are PACKED text lists of the day's "
+                                "outages: UNNEST(split(regexp_replace(x, '^\\s*\\[|\\]\\s*$', ''), ',')) and pair each "
+                                "start with the next restoration (topic rule) -- a row is a meter-day, not an outage")
+        if t == "meter_events" and re.search(r"\bevent_ts_ist\s*\+|interval\s*'(?:330|5:30|19800)'", low):
+            problems.append("meter_events.event_ts_ist is already IST (printed with a 'UTC' label): never add 5:30")
+    if _SILVER_BILLING.search(low):
+        if re.search(r"select\s+\*", low):
+            problems.append("hes_silver.billing: name the columns (no SELECT *: ~100 columns)")
+        files = set(re.findall(r"date\s*'(2026-\d{2}-01)'", low))
+        if not re.search(r"\bdata_date\b", low):
+            problems.append("hes_silver.billing: pin data_date to the bill's file -- month M's bill is dated the 1st of "
+                            "M+1 (June 2026 = DATE '2026-07-01', May = DATE '2026-06-01'); no month = DATE '2026-07-01'")
+        q = question.lower()
+        named = {m for w, m in _MONTH_NO.items() if re.search(rf"\b{w}\b", q)}
+        consumption = re.search(r"consum\w*|\bunits\b|\bkwh\b|\bused\b|\busage\b", q)
+        for m in named:
+            want = f"2026-{m + 1:02d}-01"
+            if m >= 7:
+                problems.append(f"no billing file closes month {m} of 2026 (only May and June bills exist): say so and "
+                                "use hes_silver.daily_usage for July")
+            elif files and want not in files:
+                problems.append(f"month {m}'s bill is the file dated {want} (its MD timestamps fall in that month); the "
+                                f"file dated 2026-{m:02d}-01 is the previous month's")
+            elif consumption and m == 6 and "2026-06-01" not in files:
+                problems.append("June's billed consumption = June bill reading (DATE '2026-07-01') minus May bill reading "
+                                "(DATE '2026-06-01')")
+    return problems
+
+
 def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
     """hes_silver.block_usage (~3.1 billion rows, partitioned only by discom_code / data_date: one meter-day scans
     0.4-0.8 GB) and daily_usage: one meter and a short literal date range, always (measured 10 Nov 2026)."""
@@ -497,6 +559,7 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
             if re.search(r"\bkwh_import\b|\bkvah_import\b", low) and not re.search(r"\bas\s+kwh_import\b|\bas\s+kvah_import\b", low):
                 problems.append("hes_silver energy columns are wh_import / wh_export / vah_import (Wh): kWh = "
                                 "wh_import / 1000.0 (kwh_import does not exist)")
+        problems += _event_billing_problems(question, low)
         # Live 10 Nov: 'total units used by AL1159584 last month' read October on daily_usage (no data after August).
         if _SILVER_READINGS.search(low) and re.search(r"date\s*'2026-(?:09|1[0-2])-\d{2}'", low):
             problems.append("HES readings run June - early August 2026: 'last month' / 'this month' = July 2026 "
@@ -1230,7 +1293,8 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     # instead of WFM's CONSUMER / DT / FEEDER and meter_type): the WFM category and meter-type checks don't apply
     # (live 6 Nov: 'top 10 consumers by excess load' was sent back for a CONSUMER filter load_violation lacks).
     technical = any(re.search(rf"\bhes_gold\.{t}\b", low) for t in _TECHNICAL_TABLES) \
-        or bool(re.search(r"\bhes_silver\.(?:block_usage|daily_usage)\b|\bhes_gold\.dim_meter(?:_replaced)?\b", low))
+        or bool(re.search(r"\bhes_silver\.(?:block_usage|daily_usage|power_outage|meter_events|billing)\b"
+                          r"|\bhes_gold\.dim_meter(?:_replaced)?\b", low))
     mapping = mapping or technical
 
     for label, table, column in (("project", _PROJECTS, "project"), ("OEM", _OEMS, "oem")):
@@ -1723,7 +1787,8 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     # all time. Live 6 Nov: this check called the default month's DATE '2026-06-01' bound a leak and the
     # repairs ended in SQL Athena could not run.
     technical = any(re.search(rf"\bhes_gold\.{t}\b", low) for t in _TECHNICAL_TABLES) \
-        or bool(re.search(r"\bhes_silver\.(?:block_usage|daily_usage)\b|\bhes_gold\.dim_meter(?:_replaced)?\b", low))
+        or bool(re.search(r"\bhes_silver\.(?:block_usage|daily_usage|power_outage|meter_events|billing)\b"
+                          r"|\bhes_gold\.dim_meter(?:_replaced)?\b", low))
     if not technical and not any(asked.get(k) for k in ("years", "months", "dates", "relative_period", "as_of")):
         dated = re.findall(r"(?:period_start|date|_at|_date|day|_month)\w*\s*(?:=|>=|<=|>|<|between)\s*(?:date\s*)?'(\d{4}-\d{2}-\d{2})'", low)
         if dated:

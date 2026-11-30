@@ -1456,6 +1456,91 @@ topics:
         WHERE meter_no = 'AL1159584' AND data_date = DATE '2026-07-14'
         ORDER BY reading_ts_utc
 
+  # One meter's outage events (hes_silver.power_outage, the dashboard's outage drill: HES-BACKEND-GMR
+  # hes_kpi_repo._outage_events_sql) and its event log (hes_silver.meter_events: gmr-etl kpi_73 / _common
+  # _event_log_outage_points, the source of October's outages and the tamper boards). Added 30 Nov 2026; the pairing
+  # below reproduced outage_ranking exactly (AL0501682 July 27 outages / 468.98 min, October 35 / 892.9 min).
+  mdm_meter_events:
+    domain: mdm
+    # Chosen only by triage.meter_topic (a named meter + outage / event wording); not in topic ranking.
+    code_routed: true
+    title: "One meter's outages (start, restore, duration) and its meter event log"
+    description: "ONE meter's (or consumer number's) individual power outages -- when each started and was restored, how long it lasted, outages on a day or in a month, longest outage -- and the events its own log recorded (power failure / restore, low or over voltage, low PF, earth load, neutral missing, current bypass) with their times."
+    keywords: [outages of meter, outage times, outage timings, outage start, restoration time, restored at, power cut times, power failure events, power fail restore, when did meter lose power, lost power, longest outage of meter, event log, meter event log, meter events, events logged, event codes, low voltage events, over voltage events, low pf events]
+    tables: [power_outage, meter_events, dim_meter]
+    answer_notes:
+      - "Always name the meter, the dates and the source. Times are IST. Outage hours = minutes / 60, 2 decimals (the dashboard shows hours)."
+      - "Coverage (say the relevant clause): the outage report (power_outage) covers 3-8 June 2026 (Agra / DVVNL meters only) and 5-8, 13-16, 20-23 July 2026 -- a July total covers those 12 days, not the whole month. August-November outages exist only for Kashi meters, from their own event log (October 2026 complete). A day outside the coverage = 'no outage data for that day', never 'no outages'."
+      - "The event log (meter_events) is Kashi only (Varanasi I / II, Azamgarh): Agra / Triveni meters have none -- say so, never 0. October 2026 is the only complete month (1-5 Nov partial; earlier months only meters whose logs were read late)."
+      - "A meter's tamper alerts / episodes / grade are the tamper cards (mdm_tamper), and its monthly outage count / rank the reliability card; this topic lists the events themselves."
+    rules:
+      - "COST: power_outage (~0.1 GB a meter-week) and meter_events (~2.3 GB a meter-month in Oct 2026) are partitioned only by discom_code + data_date: EVERY query needs meter_no = 'X' (or meter_no IN (SELECT meter_no FROM hes_gold.dim_meter WHERE <consumer_id match>)) AND data_date pinned with DATE literals, at most one month (+1 day for the restoration). Name the columns (no SELECT *). Never a place filter instead of meter_no, never MAX(data_date) over the table."
+      - "Which table: a date in June or July 2026 = power_outage. August 2026 onwards (Kashi meters) = meter_events, event_code 101 (power failure start) and 102 (restoration). No date asked = July 2026 on power_outage, unless the meter is a Kashi meter asked about recent / latest outages: then October 2026 on meter_events. Never mix the two sources in one window."
+      - "power_outage PACKS each meter-day's outages into text lists (occurrence_date / restoration_date '[14-07-2026 11:30:32, 14-07-2026 14:46:34]', IST). The lists do NOT line up by position (~20% of rows). Pair like the dashboard: explode every start and every restoration as a point, then each start takes the NEXT restoration provided no other start comes first and the restoration falls on the start's day or the next. Read data_date from the first day to the day AFTER the last (an outage crossing midnight), then keep starts inside the window: raw AS (SELECT occurrence_date, restoration_date FROM hes_silver.power_outage WHERE meter_no = 'X' AND data_date BETWEEN DATE 'd1' AND DATE 'd2+1'), p AS (SELECT DISTINCT kind, ts FROM (SELECT 1 AS kind, try(date_parse(trim(t), '%d-%m-%Y %H:%i:%s')) AS ts FROM raw CROSS JOIN UNNEST(split(regexp_replace(occurrence_date, '^\\s*\\[|\\]\\s*$', ''), ',')) AS u(t) UNION ALL SELECT 0, try(date_parse(trim(t), '%d-%m-%Y %H:%i:%s')) FROM raw CROSS JOIN UNNEST(split(regexp_replace(restoration_date, '^\\s*\\[|\\]\\s*$', ''), ',')) AS u(t)) WHERE ts IS NOT NULL), q AS (SELECT kind, ts, min(IF(kind = 0, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS res, min(IF(kind = 1, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS nxt FROM p) SELECT ts AS outage_start_ist, res AS restored_ist, date_diff('second', ts, res) / 60.0 AS minutes FROM q WHERE kind = 1 AND res IS NOT NULL AND (nxt IS NULL OR res <= nxt) AND date(res) <= date(ts) + INTERVAL '1' DAY AND date(ts) BETWEEN DATE 'd1' AND DATE 'd2'. Never CAST the packed lists, never COUNT(*) rows as outages (a row is a day), never total_outage_duration as one outage."
+      - "meter_events outages: the same pairing on ev AS (SELECT DISTINCT IF(event_code = 101, 1, 0) AS kind, CAST(event_ts_ist AS timestamp) AS ts FROM hes_silver.meter_events WHERE meter_no = 'X' AND event_code IN (101, 102) AND data_date BETWEEN DATE 'd1' AND DATE 'd2+1'). event_ts_ist is already IST (printed with a 'UTC' label): CAST(event_ts_ist AS timestamp) / format_datetime(event_ts_ist, 'yyyy-MM-dd HH:mm:ss'), never + 5:30."
+      - "Month summary = COUNT(*) outages, ROUND(SUM(minutes) / 60.0, 2) outage hours, ROUND(MAX(minutes) / 60.0, 2) longest (hours), COUNT(DISTINCT date(outage_start_ist)) days with an outage -- the reliability card's outage_count / total_duration_min / max_duration_min / days_with_outage for that meter. Day-wise = GROUP BY date(outage_start_ist)."
+      - "'Events' / 'event log' / 'what did the meter record' = EVERY logged event type, power failure / restoration (101 / 102) included -- never filter event codes out unless the user named a type (the rewritten question may say 'tamper events' when the user did not: the user's own words decide). Call them meter events, not tamper events; a meter's tamper alerts are the tamper cards."
+      - "Event log of one meter: event_type (NULL = an unrecognised code: leave those out unless asked), event_category ('Power Related', 'Voltage Related', 'Current Related', 'Others Related', ...), event_code, event time, and voltage / current / power_factor at the event when present. Odd codes are occurrences, even codes the matching restoration (9/10 low voltage, 7/8 over voltage, 205/206 low PF, 69/70 earth load, 207/208 neutral missing, 65/66 current bypass, 81/82 current mismatch). Counts by type = occurrences only (COUNT_IF(event_type LIKE '%-Occurrence') or GROUP BY event_type). Deduplicate with DISTINCT meter_no, event_code, event_ts_ist."
+      - "Meter serials: meter_no = '<serial as typed, upper-case>'. Consumer number: meter_no IN (SELECT meter_no FROM hes_gold.dim_meter WHERE regexp_replace(TRIM(consumer_id), '^0+', '') = regexp_replace('<number>', '^0+', ''))."
+    example:
+      question: "Show the outages of meter AL0501682 on 14 July 2026"
+      sql: |
+        WITH raw AS (
+          SELECT occurrence_date, restoration_date
+          FROM hes_silver.power_outage
+          WHERE meter_no = 'AL0501682' AND data_date BETWEEN DATE '2026-07-14' AND DATE '2026-07-15'),
+        p AS (
+          SELECT DISTINCT kind, ts FROM (
+            SELECT 1 AS kind, try(date_parse(trim(t), '%d-%m-%Y %H:%i:%s')) AS ts
+            FROM raw CROSS JOIN UNNEST(split(regexp_replace(occurrence_date, '^\s*\[|\]\s*$', ''), ',')) AS u(t)
+            UNION ALL
+            SELECT 0, try(date_parse(trim(t), '%d-%m-%Y %H:%i:%s'))
+            FROM raw CROSS JOIN UNNEST(split(regexp_replace(restoration_date, '^\s*\[|\]\s*$', ''), ',')) AS u(t))
+          WHERE ts IS NOT NULL),
+        q AS (
+          SELECT kind, ts,
+                 min(IF(kind = 0, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS res,
+                 min(IF(kind = 1, ts)) OVER (ORDER BY ts, kind ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS nxt
+          FROM p)
+        SELECT format_datetime(ts, 'yyyy-MM-dd HH:mm:ss') AS outage_start_ist,
+               format_datetime(res, 'yyyy-MM-dd HH:mm:ss') AS restored_ist,
+               ROUND(date_diff('second', ts, res) / 60.0, 1) AS duration_min
+        FROM q
+        WHERE kind = 1 AND res IS NOT NULL AND (nxt IS NULL OR res <= nxt)
+          AND date(res) <= date(ts) + INTERVAL '1' DAY AND date(ts) = DATE '2026-07-14'
+        ORDER BY ts
+
+  # One meter's billing register (hes_silver.billing): the dashboard's 'Billing MD' source (gmr-etl kpi_60 / kpi_64,
+  # billing_bounds: month M's bill = the file dated M+1). Added 30 Nov 2026; AL0501682 June MD 0.464 kW = load_diversion.
+  mdm_meter_billing:
+    domain: mdm
+    # Chosen only by triage.meter_topic (a named meter + bill / billing / May-June MD or consumption); not in ranking.
+    code_routed: true
+    title: "One meter's billing register: billed reading, month's consumption, billing MD, billing PF, power-on hours"
+    description: "ONE meter's (or consumer number's) monthly billing record: cumulative kWh / kVAh reading at the bill date, the month's billed consumption, billing maximum demand in kW / kVA and when it occurred, billing-period power factor and hours powered (hes_silver.billing; May and June 2026 bills)."
+    keywords: [billing reading, billing md, billed units, billing pf, power on hours]
+    tables: [billing, dim_meter]
+    answer_notes:
+      - "Always name the meter and the bill month (the file dated 1 July 2026 is June's bill). Only the May and June 2026 bills exist: a July or later bill is not available -- say so, never 0."
+      - "MD in kW (2 decimals) with its date and time (IST); a missing MD is 'not recorded', never 0. DT / feeder / CT meters read secondary values: say the figure needs the MF."
+    rules:
+      - "BILLING (hes_silver.billing, one row per meter per billing file; small: ~0.05 GB a query, so fleet counts are fine): data_date is the file's CLOSE date, the 1st of the NEXT month. Month M's bill = the row dated M+1 (the dashboard's rule, gmr-etl billing_bounds): June 2026 = data_date = DATE '2026-07-01' (MD timestamps in June), May 2026 = DATE '2026-06-01'. No other file exists: July 2026 and later have no bill -- say so and offer daily_usage (July register) instead. No month asked = the latest bill, June 2026 (DATE '2026-07-01')."
+      - "Billing columns -- almost all are VARCHAR, only wh_import / wh_export / vah_import / vah_export are DOUBLE: energy = wh_import / 1000.0 (kWh register at the close date, = cum_active_energy_import), vah_import / 1000.0 kVAh. MD = TRY_CAST(md_w_import AS DOUBLE) / 1000.0 kW at md_w_date_time (text '2026-06-20T11:00:00+0530'); TRY_CAST(md_va_import AS DOUBLE) / 1000.0 kVA at md_va_date_time; NULL / '' / 0 = no MD recorded (missing, not zero demand). TRY_CAST(pf_for_billing_period AS DOUBLE) = the period's average PF. TRY_CAST(billing_power_on_d AS DOUBLE) / 60.0 = hours powered in the period (June has 720 h). cluster is unreliable ('all' / 'unknown'): project / zone from hes_gold.dim_meter. meter_type 'consumer' / 'dtr' / 'feeder'."
+      - "Billed consumption of June 2026 = (June bill reading - May bill reading) / 1000.0 kWh = MAX(wh_import) FILTER (WHERE data_date = DATE '2026-07-01') - MAX(wh_import) FILTER (WHERE data_date = DATE '2026-06-01'). May's consumption cannot be computed (no 1 May reading). Billing MD of a month = the dashboard's 'Billing MD' (load_diversion md_kw for June = this file's md_w_import / 1000). DT / feeder / CT meters read secondary values: x MF (dim_meter.mf), say so."
+      - "Which table for MD / consumption of one meter: May or June = billing (the official monthly register); July = daily_usage (md_w_import register on the last July day; consumption from the daily register). 'Bill' / 'billing' / 'billed' always = billing. Half-hour / daily readings are mdm_meter_readings."
+    example:
+      question: "Show the June 2026 billing details of meter AL0501682"
+      sql: |
+        SELECT meter_no,
+               ROUND(MAX(wh_import) FILTER (WHERE data_date = DATE '2026-07-01') / 1000.0, 2) AS kwh_reading_on_1_jul,
+               ROUND((MAX(wh_import) FILTER (WHERE data_date = DATE '2026-07-01')
+                      - MAX(wh_import) FILTER (WHERE data_date = DATE '2026-06-01')) / 1000.0, 2) AS june_consumption_kwh,
+               MAX(TRY_CAST(md_w_import AS DOUBLE)) FILTER (WHERE data_date = DATE '2026-07-01') / 1000.0 AS june_md_kw,
+               MAX(md_w_date_time) FILTER (WHERE data_date = DATE '2026-07-01') AS md_time
+        FROM hes_silver.billing
+        WHERE meter_no = 'AL0501682' AND data_date IN (DATE '2026-06-01', DATE '2026-07-01')
+        GROUP BY meter_no
+
   # HES meter master (hes_gold.dim_meter) -- the dimension every HES board joins for hierarchy, category and the
   # filter dropdowns (HES-BACKEND-GMR hes_kpi.py filter-options / filter-tree, hes_kpi_repo._geo_join_sql).
   mdm_meter_master:
