@@ -590,6 +590,22 @@ _PF_CARD_WORDS_RE = re.compile(r"\blow (?:power factor|pf)\b|\bflagged\b|\bsever
                                r"\bborderline\b|\bpoor\b", re.I)
 
 
+_LATE_MONTHS = {9: ("september", "sept?"), 10: ("october", "oct"), 11: ("november", "nov"), 12: ("december", "dec")}
+
+
+def _month_not_loaded(tables: list[str], month: int) -> list[str] | None:
+    """For a month the user named: the HES tables (of `tables`) whose data stops before 2026-<month>-01, as
+    'x (data up to ...)'; [] when every one holds that month; None when any table's coverage is unknown (no data
+    skeleton card) -- the caller then keeps the default-month rule. Reads the daily data skeleton, no query."""
+    from gmr_agents.checks import freshness  # local: freshness pulls in the skeleton loader
+
+    items = {i["table"]: i for i in freshness.check(list(tables), None)}
+    if any(t not in items for t in tables):
+        return None
+    start = f"2026-{month:02d}-01"
+    return [f"{t} ({freshness.label(items[t])})" for t in tables if items[t]["latest"] < start]
+
+
 def _card_problems_nov10(question: str, sql_texts: list[str], asked: str | None = None) -> list[str]:
     """Cards added 10 Nov 2026. Each rule names the wrong figure it prevents, measured on live July data."""
     problems: list[str] = []
@@ -677,10 +693,22 @@ def _card_problems_nov10(question: str, sql_texts: list[str], asked: str | None 
                             "AVG(pct_blocks_flagged)")
         hes = [t for t in _TECHNICAL_TABLES if has(t)]
         # Live 10 Nov: 'meter data in Varanasi zones last month' pinned DATE '2026-10-01' (no HES data after August).
-        if hes and re.search(r"\b(?:data_date|month_date)\s*=\s*date\s*'2026-(?:09|1[0-2])-01'", low) \
+        pinned = re.search(r"\b(?:data_date|month_date)\s*=\s*date\s*'2026-(09|1[0-2])-01'", low)
+        if hes and pinned \
                 and not re.search(r"\b(?:predict|forecast|project(?:ed|ion)?|next month|if the trend|will be)\b", q):
-            problems.append("HES data runs June-August 2026: 'last month' / 'this month' / 'latest' = the dashboard "
-                            f"default month {TECHNICAL_DEFAULT_MONTH}, never the calendar month")
+            # Live 30 Nov: a month the user NAMED is theirs -- 'feeders with max outages in October in Kashi' was
+            # moved to July although outage_ranking holds October (ETL 26 Nov). Named + loaded: allowed; named +
+            # not loaded: say so instead of answering another month. Unnamed ('last month'): the default month.
+            month = int(pinned.group(1))
+            name, short = _LATE_MONTHS[month]
+            missing = _month_not_loaded(hes, month) if re.search(rf"\b(?:{name}|{short})\b", q) else None
+            if missing:
+                problems.append(f"the question names {name.title()} 2026 but {', '.join(missing)}: say {name.title()} "
+                                "is not loaded yet for that table (give the latest month it holds) -- never answer "
+                                "another month in its place")
+            elif missing is None:
+                problems.append("HES data runs June-August 2026: 'last month' / 'this month' / 'latest' = the "
+                                f"dashboard default month {TECHNICAL_DEFAULT_MONTH}, never the calendar month")
         # Live 10 Nov (PF hard set): 'how many meters will have low PF in September 2026?' pinned September -> '0 meters'.
         if hes and re.search(r"\b(?:data_date|month_date)\s*(?:=|>=?)\s*date\s*'2026-(?:09|1[0-2])-01'", low) \
                 and re.search(r"\b(?:predict\w*|forecast\w*|project(?:ed|ion)?|next month|if the trend|will be|"

@@ -45,8 +45,6 @@ flowchart LR
     E --> UI
 ```
 
-See [docs/EXPLANATION.md](docs/EXPLANATION.md) for the reasoning behind each stage and the safety guards.
-
 ## Key design points
 
 - **The LLM never touches the database directly.** It proposes SQL; application code validates it (single `SELECT`, known tables and columns, one engine), and the connectors are read-only as a second layer.
@@ -60,7 +58,6 @@ See [docs/EXPLANATION.md](docs/EXPLANATION.md) for the reasoning behind each sta
 
 ```
 .
-├── docs/                        design notes (EXPLANATION.md)
 ├── backend/                     FastAPI service (Python)
 │   ├── gmr_agents/              the chatbot
 │   │   ├── main.py              API: /api/ai-query (+ /stream), sessions, table paging, TTS, history, metrics
@@ -303,7 +300,3 @@ _TODO: run `run_bank.py` and `grade_kpi.py` against a deployment and record the 
 ## Screenshots
 
 _TODO: add a screenshot or short GIF of a question producing KPI cards, a chart, a table and the written summary (for example under `docs/screenshots/`)._
-
-## Further reading
-
-- [docs/EXPLANATION.md](docs/EXPLANATION.md) — how the agent works and why it is built this way

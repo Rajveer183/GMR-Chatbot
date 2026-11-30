@@ -194,10 +194,11 @@ def test_continuing_archived_chat_clears_clock(store):
 def test_purge_deletes_only_expired_archives(store):
     from datetime import datetime, timedelta, timezone
     from shared.session_store import ARCHIVE_RETENTION_DAYS
-    old = store.create_session("old")["session_id"]
-    fresh = store.create_session("fresh")["session_id"]
-    live = store.create_session("live")["session_id"]
-    legacy = store.create_session("legacy")["session_id"]
+    # Saved chats (one question each): a chat nobody asked anything in is a memory-only draft (30 Nov).
+    old = _chat(store, "old", "a")
+    fresh = _chat(store, "fresh", "a")
+    live = _chat(store, "live", "a")
+    legacy = _chat(store, "legacy", "a")
     store.patch_session(old, archived=True)
     store.patch_session(fresh, archived=True)
     store.patch_session(legacy, archived=True)

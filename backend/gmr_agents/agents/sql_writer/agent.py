@@ -391,8 +391,10 @@ def validate_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                                                 columns=PL._table_columns(ctx.plan["tables"], catalog),
                                                 asked=state.get("question"))
         repeat = _repeats_previous_turn(state, ctx.plan["sql"])
-        if repeat:
-            problems = [*(mismatch or {}).get("problems", []), repeat]
+        one_side = XD.missing_side(triage, [ctx.plan["sql"], *extra_sql])  # cross-system plan missing a system
+        if repeat or one_side:
+            problems = [*(mismatch or {}).get("problems", []), *([repeat] if repeat else []),
+                        *([one_side] if one_side else [])]
             mismatch = {"kind": "entity_mismatch", "problems": problems,
                         "message": "The SQL does not match the question: " + "; ".join(problems)}
         update["entities_checked"] = True

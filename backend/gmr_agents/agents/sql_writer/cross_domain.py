@@ -168,3 +168,24 @@ def widen(question: str, triage: dict, other: str) -> dict:
     return {**triage, "topics": list(dict.fromkeys([*own, ranked[0], *list(triage.get("topics") or [])[1:]]))[:3],
             "tables": list(dict.fromkeys([*(triage.get("tables") or []), *extra_tables])),
             "cross_domain": other}
+
+
+_MDM_TABLE_RE = re.compile(r"\bhes_(?:gold|silver)\.", re.I)
+_WFM_TABLE_RE = re.compile(r"\b(?:public|gmr_wfm_silver)\.", re.I)
+
+
+def missing_side(triage: dict, sql_texts: list[str]) -> str | None:
+    """On a question widened to both systems: the problem text when the plan's queries (main + extras) read only ONE
+    system, else None. Live 30 Nov: 'Do meters with repeated O&M complaints also show more hidden outages?' -- the
+    plan's reasoning promised a zone-wise hidden-outage query from Athena, but only the complaints SQL was written, and
+    the answer said the hidden-outage data was 'not available'. Same once-only retry as every entity problem."""
+    other = (triage or {}).get("cross_domain")
+    if other not in ("wfm", "mdm"):
+        return None
+    text = " ".join(str(s or "") for s in sql_texts)
+    mdm, wfm = bool(_MDM_TABLE_RE.search(text)), bool(_WFM_TABLE_RE.search(text))
+    if not text.strip() or (mdm and wfm):
+        return None
+    missing = "MDM (hes_gold.*, Athena)" if wfm else "WFM (public.* / gmr_wfm_silver.*)"
+    return (f"the question needs both systems but every query reads only one: add the {missing} part -- as "
+            "extra_queries grouped by the same key, or one Athena query JOINed per meter")

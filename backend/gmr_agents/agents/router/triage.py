@@ -259,9 +259,12 @@ _MDM_ANOMALY_RE = re.compile(r"\btheft|\btotal anomal|\bdetectors?\b|\bmeter dat
 # 'Why is the voltage deviation in Kashi higher than in Agra?' and 'Why does the installation curve sag every seven
 # days?' were triaged explain and answered "no figures in the context". 'Why is X counted above 160%?' stays explain.
 _WHY_DATA_RE = re.compile(
-    r"^\s*(?:why|kyu|kyon|kyun)\b.*\b(?:higher|lower|more|less|fall|fell|falling|drop\w*|dip\w*|sag\w*|rise|rose|rising|"
+    # 30 Nov: 'What explains the feeders with the highest loss in Agra -- is it theft, mapping, or metering?' was
+    # triaged explain (a definition) and refused -- 'what explains / is driving / causes' + a comparison = why.
+    r"^\s*(?:why|kyu|kyon|kyun|what\s+(?:explains|causes|drives)|what(?:'s|\s+is)\s+(?:driving|causing|behind))\b"
+    r".*\b(?:higher|lower|more|less|fall|fell|falling|drop\w*|dip\w*|sag\w*|rise|rose|rising|"
     r"increas\w*|decreas\w*|worst|best|worse|better|slow\w*|fast\w*|jump\w*|spike\w*|differ\w*|than|so many|so few|"
-    r"behind|lag\w*|ahead|zyada|kam)\b", re.I)
+    r"behind|lag\w*|ahead|zyada|kam|highest|lowest|most|least)\b", re.I)
 
 # A chart / graph of data is a data answer (every data answer carries one). Live 16 Nov: 'also show mw graphs fro the
 # same' was triaged chitchat ("I can't draw charts", no query) -- the prompt listed 'switch a chart type' as a UI action.
@@ -1220,7 +1223,10 @@ _MEASURE_RE = re.compile(
     r"faulty|\bpf\b|power factor|voltage|\bv[dfu]i\b|\bload\b|loading|outage|saidi|saifi|reliab\w*|theft|anomal\w*|"
     r"reading|consumption|mapping|reassign\w*|escalat\w*|\boem\b|cable|\bloss\w*|energy|spike|imbalance|unbalance|"
     r"communicat\w*|non[- ]?comm|lage|lagaa|लग|इंस्टॉल|मीटर लगे|स्टॉक|शिकायत|program\w*|headline|\bkpis?\b|summary|"
-    r"overview|verification|audit|target|quality|risk|submission|\baew\b|\bcap\b|\bhpl\b|\bseipl\b", re.I)
+    r"overview|verification|audit|target|quality|risk|submission|\baew\b|\bcap\b|\bhpl\b|\bseipl\b|"
+    # 30 Nov: 'sub-divisions furthest behind their contracted quantity with the least time LEFT' hit the
+    # 'remaining / left' cue and was asked which figure it meant.
+    r"contract\w*|tamper\w*|\bbill(?:s|ing)?\b", re.I)
 
 # (cue, the options offered)
 _VAGUE_CUES = (
