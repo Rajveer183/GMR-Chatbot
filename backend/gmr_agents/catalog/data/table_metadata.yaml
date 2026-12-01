@@ -74,8 +74,12 @@ mdm_tables:
     - pct_time_current_imbalance
     - low_voltage_pockets
     - low_voltage_pockets_meters
+    # High-voltage pockets (kpi 88, gmr-etl kpi_12 high bands; added 30 Nov 2026, Jun-Jul 2026).
+    - high_voltage_pockets
+    - high_voltage_pockets_meters
     # Technical > Load Management cards (kpi_63 / 64 / 65 / 66 / 60). Low Power Factor = the lpf2_* tables below (the legacy low_power_factor* twin is not loaded).
     - dt_loading
+    - dt_loading_daily
     - dt_peak_loading
     - dt_peak_loading_feeder
     - dt_load_kva
@@ -722,7 +726,23 @@ column_hints:
   "hidden_outage_summary.event_count": >-
     Same value as total_block_count_flagged: flagged HALF-HOURS, not outage events (those are total_flagged_occurrences).
   "hidden_outage_summary.total_block_count": >-
-    Half-hours the detector checked (NULL for abnormal_current_flow) -- the % denominator, not a count of flagged slots.
+    Half-hours the detector checked (NULL for energy_vi_mismatch and abnormal_current_flow) -- the % denominator, not a
+    count of flagged slots.
+  "hidden_outage_summary.detector": >-
+    'outage_not_recorded' / 'hidden_power_event' / 'unreported_blockload_gap' / 'energy_vi_mismatch' = the four checks on
+    the card; 'abnormal_current_flow' is NOT on the card since 30 Nov 2026 -- card queries add detector <> 'abnormal_current_flow'.
+  "communication_failures.comm_status": >-
+    'Stopped communicating' (silent 3+ days, nc_bucket set) or 'Intermittent' (reporting on < 2/3 of the discom's data
+    days, nc_bucket NULL). 'Stopped / silent meters' = comm_status = 'Stopped communicating', never the whole table.
+  "communication_failures.signal_strength": >-
+    Site TSP1 signal from the installation: 'Weak signal' (below -97 dBm) / 'Strong signal' / 'No signal reading'.
+  "communication_failures.sat_number": NULL = the meter is not in a SAT.
+  "data_quality_issues_daily.issue": >-
+    '1 block' (Only one reading) / '2-46 blocks' (Partial day) / '47 blocks' (One reading missing) / 'Voltage above 300 V'
+    / 'Wrong-scale voltage' / 'Single-phase MD above 18 kW'. One row per meter x day x issue.
+  "data_quality_issues_daily.hes_dump_day": >-
+    TRUE on HES delivery-cut days (nearly every meter 1 or 47 blocks) -- the card leaves them out: AND NOT hes_dump_day.
+  "data_quality_issues.is_intermittent": Data on fewer than 2/3 of the discom's data days (data_days vs fleet_days).
   "reverse_flow.has_export": >-
     TRUE for every meter that exported, net meters included (normal for solar) -- the finding is is_anomaly / anomaly_type.
   "consumption_spike_drop.meter_flag": >-
@@ -802,7 +822,8 @@ column_hints:
   total_anomalies_detected:
     distinct_meters: "Meters flagged for THIS anomaly_type in this area/category; additive within one type, but a meter with two types counts in both (sum over types = anomaly flags, not meters)."
   repeat_anomaly_tracking:
-    repeat_band: "Text '3' / '5' / '7' / '9' -- exact detector counts; 4, 6, 8 are not stored. Sort with CAST(repeat_band AS INTEGER)."
+    repeat_band: "Text '9+' / '7-8' / '5-6' / '3-4' (ranges since 30 Nov 2026) -- never CAST it; sort by MIN(repeat_count) DESC."
+    flagged_kpis: "The checks as short tags joined by ', ' (e.g. 'Diversion, Load Violation, MD Breach, Spike/Drop')."
   # ---- grpH (10 Nov 2026) ----
   "block_usage.wh_import": >-
     Wh imported in THIS half-hour (not cumulative): kWh = wh_import / 1000.0. Feeder meters read secondary side:
@@ -901,6 +922,14 @@ table_descriptions:
   low_voltage_pockets_meters: >-
     Low-voltage pockets, one row per meter x band per month (days, band_blocks, phases_affected, ageing_bucket,
     category, cluster, zone..sub_division, feeder_code, dtr_code). Meters flagged = COUNT(DISTINCT meter_no).
+  high_voltage_pockets: >-
+    High Voltage Pockets card (added 30 Nov 2026): per month x discom/category/zone..sub_division x band (Average
+    253-264 V / Poor 264-280 / Critical 280-300; PT 66.7-69.9 / 69.9-73 / 73-100) x ageing_bucket, unique_meter_count.
+    A meter can sit in several bands -- count meters from high_voltage_pockets_meters. June / July 2026 only.
+  high_voltage_pockets_meters: >-
+    High-voltage pockets, one row per meter x band per month (4+ consecutive days with half the readings high): days,
+    band_blocks, phases_affected, ageing_bucket, category, cluster, zone..sub_division, feeder_code, dtr_code.
+    Meters flagged = COUNT(DISTINCT meter_no).
   voltage_deviation: Per-meter voltage deviation from nominal (mean/max % deviation, min/max/avg voltage).
   voltage_deviation_index: >-
     Voltage Deviation Index (VDI) card: one row per meter per month -- vdi_mean / vdi_p95 / vdi_rms (% away from
@@ -942,7 +971,10 @@ table_descriptions:
     month), load_rise_pp (percentage points), peak rise (peak_pct_loading vs prev_peak_pct_loading, peak_rise_pp);
     peak_band / prev_peak_band = REC loading bands of the month's peak ('<20%', '20-35%', '35-55%', '55-70%',
     '70-85%', '85-100%', '100-120%', '>120%'), the same bands as % DT Peak Loading.
-  dt_loading_daily: Per DT x day x loading band half-hour counts (daily view of dt_loading).
+  dt_loading_daily: >-
+    Asset Loading Spread (daily view of % DT Loading): one row per DT x day x loading_band -- slot_count (half-hours
+    in the band that day), day_slots (the DT's readings that day), pct_of_slots; month_date = month 1st, data_date =
+    the day; dtr_code, meter_no, dtr_rating_kva, ct_ratio, cluster, zone..sub_division, feeder_code.
   dt_peak_loading_feeder: >-
     % DT Peak Loading by feeder: one row per feeder per month -- assessed_dts, overloaded_90_dts (>90%, includes
     >100), overloaded_100_dts, underloaded_dts, most loaded DT.
@@ -1172,27 +1204,34 @@ table_descriptions:
     exported nothing) / 'non_net_meter_exporting' (not a net meter, exported) / NULL; total_kwh_export, max_kwh_export
     (kWh), smart_meter_type, cluster, zone..sub_division, feeder_code, dtr_code. data_date = month 1st.
   data_quality_issues: >-
-    Data Quality Issues card: one row per meter per month, EVERY meter with readings -- days_with_data, partial_days
-    (days with 2-46 of 48 half-hour readings), partial_day_pct, total_blocks, avg_completeness_pct, category, cluster,
-    zone..sub_division. data_date = month 1st.
+    Data Quality Issues, one row per meter per month, EVERY meter with readings -- is_intermittent (Intermittent data
+    tile), data_days / fleet_days, per-issue day counts one_block_days, blocks_47_days, voltage_above_300_days,
+    wrong_scale_voltage_days, md_above_18kw_days (delivery-cut days left out), max_voltage, max_kw, meter_make,
+    days_with_data, partial_days, partial_day_pct, avg_completeness_pct, category, cluster, zone..sub_division.
+    data_date = month 1st.
   data_quality_issues_daily: >-
-    Data Quality Issues weekly / daily view: one row per PARTIAL meter-day only -- month_date (month 1st), data_date
-    (the day), week_label ('Week 1 July' = days 1-7 ... 'Week 5 July'), blocks, missing_blocks, completeness_pct.
+    Data Quality Issues card tiles / daily / weekly view: one row per meter x day x ISSUE -- issue ('1 block',
+    '2-46 blocks', '47 blocks', 'Voltage above 300 V', 'Wrong-scale voltage', 'Single-phase MD above 18 kW'),
+    hes_dump_day (delivery-cut day, left out by default), value, blocks, missing_blocks, completeness_pct, meter_make,
+    month_date (month 1st), data_date (the day), week_label ('Week 1 July' = days 1-7 ... 'Week 5 July').
   communication_failures: >-
-    Meters Stopped Communicating card: one row per SILENT meter per month (no reading for 3+ days at the end of the
-    month's data, incl. meters that never reported) -- last_seen_date, days_since_last_seen, never_reported, nc_bucket
-    ('Non_Communicating_3_30_Days' / '_31_60_Days' / '_61_90_Days' / '_More_than_90_Days'), window_end (last data
-    day), category, cluster, zone..sub_division. HES readings, not O&M tickets.
+    Meter Not Communicating card: one row per problem meter per month -- comm_status 'Stopped communicating' (no
+    reading for 3+ days at the end of the month's data, incl. never reported) / 'Intermittent' (data on < 2/3 of the
+    discom's days); last_seen_date, days_since_last_seen, never_reported, nc_bucket (stopped only), signal_strength
+    ('Weak signal' < -97 dBm / 'Strong signal' / 'No signal reading'), tsp1 (Airtel / Jio), tsp1_dbm, sat_number,
+    data_days / fleet_days, window_end, category, cluster, zone..sub_division. Escalated meters left out. HES
+    readings, not O&M tickets.
   hidden_outage_summary: >-
     Hidden Outage Pockets card (Meters Flagged + one card per check): one row per meter x detector per month, only
     meters with 2+ flagged half-hours for that check -- detector 'hidden_power_event' (Hidden Power Events: energy in
     a half-hour fully inside a reported outage) / 'outage_not_recorded' (Outages Not Recorded: 2+ dead stretches of
     2h+ no reported outage touches) / 'unreported_blockload_gap' (Unreported Data Gaps: half-hour missing mid-day, no
-    outage reported) / 'abnormal_current_flow' (current on a phase with no voltage), total_block_count_flagged
+    outage reported) / 'energy_vi_mismatch' (Energy / V-I Mismatch: 1 A+ with no energy, two half-hours in a row) /
+    'abnormal_current_flow' (current on a phase with no voltage -- off the card since 30 Nov 2026), total_block_count_flagged
     (flagged half-hours), total_block_count (half-hours checked), pct_blocks_flagged, total_flagged_occurrences /
     total_occurrences (outage records / dead stretches / gaps, per check), days_affected, first_slot / last_slot
-    (UTC), category, cluster, zone..sub_division, feeder_code. data_date = month 1st. Not outage counts / SAIDI.
-    Jun-Aug rebuilt 26 Nov 2026 (July = all four checks; June, August = Abnormal Current Flow only). 2026-10 was not
+    (UTC), category, cluster, zone..sub_division, feeder_code, dtr_code. data_date = month 1st. Not outage counts / SAIDI.
+    July = every check; June, August = Energy / V-I Mismatch (and Abnormal Current Flow) only. 2026-10 was not
     rebuilt: only 'unreported_blockload_gap' for Kashi on the old rules (nearly every meter flagged) -- not a usable
     month for this card.
   hidden_outage_events: >-
@@ -1316,8 +1355,8 @@ table_descriptions:
     are no longer anomaly checks). Per type = SUM(distinct_meters); no meter_no column. 2026-10 holds only
     Tamper_Events.
   repeat_anomaly_tracking: >-
-    Repeat Anomaly Tracking card: one row per meter per month flagged by EXACTLY 3, 5, 7 or 9 detector KPIs --
-    repeat_count, repeat_band ('3'/'5'/'7'/'9'), flagged_kpis (e.g. 'Hidden Outage, Spike/Drop, PF Deterioration'),
+    Repeat Anomaly Tracking card: one row per meter per month flagged by 3 or more of the 14 anomaly checks --
+    repeat_count, repeat_band ('9+' / '7-8' / '5-6' / '3-4'), flagged_kpis (e.g. 'Diversion, MD Breach, Spike/Drop'),
     cluster, zone..sub_division (no category).
   # ---- Tamper boards (26 Nov 2026) ----
   # hes_gold -- Theft > Tamper cards (gmr-etl kpi_73_tamper_events; dashboard kpi 73-78, currently hidden in the nav).

@@ -3934,8 +3934,8 @@ examples:
              COALESCE(anomaly_type, 'no anomaly') AS anomaly_type, zone, circle, feeder_code
       FROM hes_gold.reverse_flow WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND meter_no = 'AL5998858'
 
-  - q: ["Data quality issues", "partial days and data completeness", "how many meters have partial days"]
-    note: "Card Data Quality Issues (monthly): meters = every meter with readings; partial day = 2-46 of 48 half-hour readings; % tiles are averages per meter."
+  - q: ["Data completeness and partial-day %", "average data completeness %", "partial day % per meter"]
+    note: "Monthly per-meter averages (older Data Quality measures): meters = every meter with readings; % are averages per meter. partial_days here still counts delivery-cut days -- the card's Partial day tile is data_quality_issues_daily issue '2-46 blocks' AND NOT hes_dump_day."
     sql: |
       SELECT MAX(data_date) AS data_month,
              COUNT(*) AS meters,
@@ -3946,30 +3946,32 @@ examples:
       FROM hes_gold.data_quality_issues WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
 
   - q: ["Data quality issues week-wise", "partial days weekly view", "weekly data quality"]
-    note: "Weekly view reads data_quality_issues_daily (partial meter-days only)."
+    note: "data_quality_issues_daily has one row per meter x day x ISSUE (since 30 Nov 2026): partial days = issue '2-46 blocks'; delivery-cut days left out (NOT hes_dump_day) as on the card."
     sql: |
-      SELECT week_label, COUNT(*) AS flagged_meter_days, COUNT(DISTINCT meter_no) AS meters_affected,
+      SELECT week_label, COUNT(*) AS partial_meter_days, COUNT(DISTINCT meter_no) AS meters_affected,
              ROUND(AVG(completeness_pct), 2) AS avg_completeness_pct
       FROM hes_gold.data_quality_issues_daily WHERE month_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+        AND issue = '2-46 blocks' AND NOT hes_dump_day
       GROUP BY week_label ORDER BY MIN(data_date)
 
-  - q: ["Partial days circle-wise", "data quality issues by circle", "which circle has the most partial days"]
+  - q: ["Partial days circle-wise", "which circle has the most partial days", "how many meters have partial days"]
+    note: "Partial day tile = issue '2-46 blocks' on data_quality_issues_daily, delivery-cut days left out (July 2026: 7,986 meters, 14,261 meter-days)."
     sql: |
-      SELECT MAX(data_date) AS data_month, circle, SUM(partial_days) AS partial_days,
-             COUNT_IF(partial_days > 0) AS meters_with_partial_days, COUNT(*) AS meters,
-             ROUND(AVG(avg_completeness_pct), 2) AS avg_completeness_pct
-      FROM hes_gold.data_quality_issues WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND circle IS NOT NULL
-      GROUP BY circle ORDER BY partial_days DESC LIMIT 15
+      SELECT MAX(month_date) AS data_month, circle, COUNT(*) AS partial_meter_days,
+             COUNT(DISTINCT meter_no) AS meters_with_partial_days
+      FROM hes_gold.data_quality_issues_daily WHERE month_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+        AND issue = '2-46 blocks' AND NOT hes_dump_day AND circle IS NOT NULL
+      GROUP BY circle ORDER BY partial_meter_days DESC LIMIT 15
 
   - q: ["Meters stopped communicating", "how many meters are not communicating", "silent meters count", "non-communicating meters"]
-    note: "Card Meters Stopped Communicating: silent 3+ days at the end of the month's data; always split never reported vs stopped after reporting. HES readings, not O&M tickets."
+    note: "Card Meter Not Communicating (30 Nov 2026): Stopped communicating (silent 3+ days; split never reported vs stopped after reporting) and Intermittent are separate statuses -- never one COUNT(*). July 2026: stopped 719,401 (never reported 609,922), intermittent 106,616. HES readings, not O&M tickets."
     sql: |
       SELECT MAX(data_date) AS data_month, MAX(window_end) AS data_up_to,
-             COUNT(*) AS silent_meters,
-             COUNT_IF(never_reported) AS never_reported,
-             COUNT_IF(NOT never_reported) AS stopped_after_reporting,
-             ROUND(AVG(days_since_last_seen), 2) AS avg_days_silent,
-             ROUND(AVG(CASE WHEN never_reported THEN days_since_last_seen END), 2) AS avg_days_silent_never_reported
+             COUNT_IF(comm_status = 'Stopped communicating') AS stopped_communicating,
+             COUNT_IF(comm_status = 'Stopped communicating' AND never_reported) AS never_reported,
+             COUNT_IF(comm_status = 'Stopped communicating' AND NOT never_reported) AS stopped_after_reporting,
+             COUNT_IF(comm_status = 'Intermittent') AS intermittent,
+             ROUND(AVG(days_since_last_seen) FILTER (WHERE comm_status = 'Stopped communicating'), 2) AS avg_days_silent
       FROM hes_gold.communication_failures WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
 
   - q: ["Non-communicating meters by silence period", "meters stopped communicating by days silent bucket"]
@@ -3978,6 +3980,7 @@ examples:
       SELECT MAX(data_date) AS data_month, nc_bucket, COUNT(*) AS meters,
              COUNT_IF(never_reported) AS never_reported, COUNT_IF(NOT never_reported) AS stopped_after_reporting
       FROM hes_gold.communication_failures WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+        AND comm_status = 'Stopped communicating'
       GROUP BY nc_bucket ORDER BY MIN(days_since_last_seen)
 
   - q: ["Silent meters zone-wise in Agra", "meters stopped communicating zone wise in Agra"]
@@ -3985,37 +3988,43 @@ examples:
       SELECT MAX(data_date) AS data_month, zone, COUNT(*) AS silent_meters, COUNT_IF(never_reported) AS never_reported,
              COUNT_IF(NOT never_reported) AS stopped_after_reporting
       FROM hes_gold.communication_failures WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND LOWER(cluster) = 'agra'
+        AND comm_status = 'Stopped communicating'
       GROUP BY zone ORDER BY silent_meters DESC
 
   - q: ["When did meter AL1516111 last communicate?", "last reading date of meter AL1516111"]
     sql: |
-      SELECT data_date AS data_month, meter_no, category, last_seen_date, days_since_last_seen, never_reported, nc_bucket,
-             window_end AS data_up_to, zone, circle
+      SELECT data_date AS data_month, meter_no, category, comm_status, last_seen_date, days_since_last_seen, never_reported,
+             nc_bucket, signal_strength, sat_number, window_end AS data_up_to, zone, circle
       FROM hes_gold.communication_failures WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND meter_no = 'AL1516111'
 
   - q: ["Hidden outage pockets", "hidden outages meters flagged", "how many meters have hidden outages"]
-    note: "Card = Meters Flagged (a meter counts once across checks) + one meter count per check; July 2026 = 635,904."
+    note: "Card = Meters Flagged (a meter counts once across checks) + one meter count per check; Abnormal Current Flow is off the card since 30 Nov 2026 (Energy / V-I Mismatch replaced it). July 2026 = 709,842."
     sql: |
       SELECT MAX(data_date) AS data_month,
              COUNT(DISTINCT meter_no) AS meters_flagged,
-             COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'hidden_power_event') AS hidden_power_events,
              COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'outage_not_recorded') AS outages_not_recorded,
+             COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'hidden_power_event') AS hidden_power_events,
              COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'unreported_blockload_gap') AS unreported_data_gaps,
-             COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'abnormal_current_flow') AS abnormal_current_flow
+             COUNT(DISTINCT meter_no) FILTER (WHERE detector = 'energy_vi_mismatch') AS energy_vi_mismatch
       FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+        AND detector <> 'abnormal_current_flow'
 
   - q: ["Hidden outage pockets detector-wise", "hidden outage by detector", "hidden outage check-wise with what each found"]
-    note: "Each check's finding in its own unit (outage records / dead 2h+ stretches / gaps / half-hours) -- never summed across checks."
+    note: "Each check's finding in its own unit (outage records / dead 2h+ stretches / gaps / half-hours) -- never summed across checks. The ROLLUP row is the card's Meters Flagged (distinct, July 2026 709,842) -- never the sum of the check rows."
     sql: |
       SELECT MAX(data_date) AS data_month,
-             CASE detector WHEN 'hidden_power_event' THEN 'Hidden Power Events' WHEN 'outage_not_recorded' THEN 'Outages Not Recorded'
-                           WHEN 'unreported_blockload_gap' THEN 'Unreported Data Gaps' ELSE 'Abnormal Current Flow' END AS check_name,
+             CASE WHEN GROUPING(detector) = 1 THEN 'Meters Flagged (any check)'
+                  WHEN detector = 'hidden_power_event' THEN 'Hidden Power Events' WHEN detector = 'outage_not_recorded' THEN 'Outages Not Recorded'
+                  WHEN detector = 'unreported_blockload_gap' THEN 'Unreported Data Gaps' ELSE 'Energy / V-I Mismatch' END AS check_name,
              COUNT(DISTINCT meter_no) AS meters,
-             CASE detector WHEN 'abnormal_current_flow' THEN SUM(total_block_count_flagged) ELSE SUM(total_flagged_occurrences) END AS found,
-             CASE detector WHEN 'hidden_power_event' THEN 'outage records with energy flowing' WHEN 'outage_not_recorded' THEN 'dead stretches of 2h+'
-                           WHEN 'unreported_blockload_gap' THEN 'mid-day gaps' ELSE 'half-hours with current but no voltage' END AS found_unit
+             CASE WHEN GROUPING(detector) = 1 THEN NULL WHEN detector = 'energy_vi_mismatch' THEN SUM(total_block_count_flagged)
+                  ELSE SUM(total_flagged_occurrences) END AS found,
+             CASE WHEN GROUPING(detector) = 1 THEN NULL WHEN detector = 'hidden_power_event' THEN 'outage records with energy flowing'
+                  WHEN detector = 'outage_not_recorded' THEN 'dead stretches of 2h+' WHEN detector = 'unreported_blockload_gap' THEN 'mid-day gaps'
+                  ELSE 'half-hours with current but no energy' END AS found_unit
       FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
-      GROUP BY detector ORDER BY meters DESC
+        AND detector <> 'abnormal_current_flow'
+      GROUP BY ROLLUP (detector) ORDER BY GROUPING(detector) DESC, meters DESC
 
   - q: ["Hidden power events", "energy recorded during reported outages", "how many meters had power during a reported outage"]
     sql: |
@@ -5279,21 +5288,21 @@ examples:
       ORDER BY 3 DESC
 
   - q: ["Repeat anomaly tracking", "meters flagged by multiple KPIs", "repeat anomaly meters by band"]
-    note: "Bands are EXACT counts of detector KPIs: 3, 5, 7, 9."
+    note: "Bands since 30 Nov 2026 are ranges of agreeing checks: '9+', '7-8', '5-6', '3-4' (tiles 'Having 9 or more KPI Detects' ...); never CAST repeat_band. July 2026: 18 / 2,743 / 158,044 / 865,892."
     sql: |
-      SELECT MAX(data_date) AS data_month, repeat_band AS flagged_by_kpis, COUNT(DISTINCT meter_no) AS meters
+      SELECT MAX(data_date) AS data_month, repeat_band AS flagged_by_checks, COUNT(DISTINCT meter_no) AS meters
       FROM hes_gold.repeat_anomaly_tracking
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
       GROUP BY repeat_band
-      ORDER BY CAST(repeat_band AS INTEGER) DESC
+      ORDER BY MIN(repeat_count) DESC
 
   - q: ["Repeat anomaly meters project-wise", "repeat anomalies by project"]
     sql: |
       SELECT MAX(data_date) AS data_month, cluster, COUNT(DISTINCT meter_no) AS repeat_meters,
-             COUNT(DISTINCT meter_no) FILTER (WHERE repeat_count = 3) AS by_3_kpis,
-             COUNT(DISTINCT meter_no) FILTER (WHERE repeat_count = 5) AS by_5_kpis,
-             COUNT(DISTINCT meter_no) FILTER (WHERE repeat_count = 7) AS by_7_kpis,
-             COUNT(DISTINCT meter_no) FILTER (WHERE repeat_count = 9) AS by_9_kpis
+             COUNT(DISTINCT meter_no) FILTER (WHERE repeat_band = '9+') AS checks_9_plus,
+             COUNT(DISTINCT meter_no) FILTER (WHERE repeat_band = '7-8') AS checks_7_8,
+             COUNT(DISTINCT meter_no) FILTER (WHERE repeat_band = '5-6') AS checks_5_6,
+             COUNT(DISTINCT meter_no) FILTER (WHERE repeat_band = '3-4') AS checks_3_4
       FROM hes_gold.repeat_anomaly_tracking
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
         AND cluster IS NOT NULL
@@ -6308,3 +6317,143 @@ examples:
       SELECT MAX(data_date) AS data_month, COUNT(DISTINCT meter_no) AS meters,
              SUM(total_flagged_occurrences) AS dead_stretches_2h_plus
       FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND detector = 'outage_not_recorded' AND LOWER(cluster) = 'agra'
+
+  # ---- Dashboard changes of 30 Nov 2026 (client call 26 Nov): HV pockets, data quality issues, meter not
+  # communicating, energy / V-I mismatch, check families, top theft feeders, any-month theft compare, DT daily spread.
+  - q: ["High voltage pockets", "how many meters have high voltage pockets", "meters persistently above voltage tolerance", "over-voltage pockets"]
+    note: "Card added 30 Nov 2026, the mirror of low-voltage pockets: 4+ consecutive days with half the readings in a high band (LT 253-264 / 264-280 / 280-300 V). A meter can be in several bands -- the total is COUNT(DISTINCT meter_no). July 2026: 73,637 meters."
+    sql: |
+      SELECT MAX(data_date) AS data_month,
+             COUNT(DISTINCT meter_no) AS meters_flagged,
+             COUNT(DISTINCT meter_no) FILTER (WHERE band = 'Critical') AS critical_280_300v,
+             COUNT(DISTINCT meter_no) FILTER (WHERE band = 'Poor') AS poor_264_280v,
+             COUNT(DISTINCT meter_no) FILTER (WHERE band = 'Average') AS average_253_264v
+      FROM hes_gold.high_voltage_pockets_meters
+      WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+
+  - q: ["High voltage pockets by meter type", "high voltage pockets category-wise in Kashi"]
+    sql: |
+      SELECT MAX(data_date) AS data_month, category, COUNT(DISTINCT meter_no) AS meters,
+             COUNT(DISTINCT meter_no) FILTER (WHERE band = 'Critical') AS critical
+      FROM hes_gold.high_voltage_pockets_meters
+      WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND LOWER(cluster) = 'kashi'
+      GROUP BY category ORDER BY meters DESC
+
+  - q: ["Data quality issues", "data quality issues card", "how many meters have data quality issues by issue", "meters with impossible readings"]
+    note: "Card since 30 Nov 2026: one tile per issue (meters + meter-days) from data_quality_issues_daily, delivery-cut days left out; Intermittent data from the monthly table. July 2026: Only one reading 524,324 meters, Partial day 7,986, One reading missing 145,246, Voltage above 300 V 158,880, Wrong-scale voltage 41,168, Single-phase MD above 18 kW 297, Intermittent 199,404. The ROLLUP row is the distinct count of meters with any issue -- never add the issue rows (a meter can have several)."
+    sql: |
+      SELECT MAX(month_date) AS data_month,
+             CASE WHEN GROUPING(issue) = 1 THEN 'Any issue (distinct meters)' WHEN issue = '1 block' THEN 'Only one reading'
+                  WHEN issue = '2-46 blocks' THEN 'Partial day (2-46 of 48)' WHEN issue = '47 blocks' THEN 'One reading missing (47 of 48)'
+                  ELSE issue END AS issue_name,
+             COUNT(DISTINCT meter_no) AS meters, COUNT(*) AS meter_days
+      FROM hes_gold.data_quality_issues_daily
+      WHERE month_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND NOT hes_dump_day
+      GROUP BY ROLLUP (issue) ORDER BY GROUPING(issue) DESC, meters DESC
+
+  - q: ["Intermittent data meters", "meters with intermittent data", "how many meters send data intermittently"]
+    sql: |
+      SELECT MAX(data_date) AS data_month, COUNT_IF(is_intermittent) AS intermittent_meters, COUNT(*) AS meters_with_readings,
+             ROUND(COUNT_IF(is_intermittent) * 100.0 / COUNT(*), 2) AS intermittent_pct
+      FROM hes_gold.data_quality_issues WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+
+  - q: ["Voltage above 300 V meters by meter make", "which meter make has the most voltage above 300 V readings"]
+    sql: |
+      SELECT MAX(month_date) AS data_month, meter_make, COUNT(DISTINCT meter_no) AS meters, COUNT(*) AS meter_days
+      FROM hes_gold.data_quality_issues_daily
+      WHERE month_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND issue = 'Voltage above 300 V' AND NOT hes_dump_day
+      GROUP BY meter_make ORDER BY meters DESC LIMIT 15
+
+  - q: ["Non-communicating meters by signal strength", "how many meters are not communicating and how many have a weak signal", "stopped vs intermittent meters with weak signal", "meters not communicating in a SAT"]
+    note: "Weak signal = site TSP1 below -97 dBm. July 2026: stopped 719,401 (weak 211,546 / strong 193,018), intermittent 106,616 (weak 50,039 / strong 35,052)."
+    sql: |
+      SELECT MAX(data_date) AS data_month, comm_status, COUNT(*) AS meters,
+             COUNT_IF(signal_strength = 'Weak signal') AS weak_signal,
+             COUNT_IF(signal_strength = 'Strong signal') AS strong_signal,
+             COUNT_IF(signal_strength = 'No signal reading') AS no_signal_reading,
+             COUNT_IF(sat_number IS NOT NULL) AS in_a_sat,
+             ROUND(COUNT_IF(sat_number IS NOT NULL) * 100.0 / COUNT(*), 1) AS in_a_sat_pct
+      FROM hes_gold.communication_failures WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+      GROUP BY comm_status ORDER BY meters DESC
+
+  - q: ["Weak signal share by circle for non-communicating meters", "which circle has the most weak signal meters"]
+    sql: |
+      SELECT MAX(data_date) AS data_month, circle,
+             ROUND(COUNT_IF(signal_strength = 'Weak signal') * 100.0
+                   / NULLIF(COUNT_IF(signal_strength IN ('Weak signal', 'Strong signal')), 0), 1) AS weak_signal_pct,
+             COUNT_IF(signal_strength = 'Weak signal') AS weak_signal_meters
+      FROM hes_gold.communication_failures WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND circle IS NOT NULL
+      GROUP BY circle HAVING COUNT_IF(signal_strength IN ('Weak signal', 'Strong signal')) > 0
+      ORDER BY weak_signal_pct DESC LIMIT 12
+
+  - q: ["Energy V-I mismatch meters", "meters with current but no energy", "energy / V-I mismatch in Agra"]
+    note: "Energy / V-I Mismatch replaced Abnormal Current Flow on the Hidden Outage Pockets card (30 Nov 2026): 1 A+ with no import or export energy, two half-hours in a row. Its finding is half-hours (total_block_count_flagged)."
+    sql: |
+      SELECT MAX(data_date) AS data_month, COUNT(DISTINCT meter_no) AS meters,
+             SUM(total_block_count_flagged) AS flagged_half_hours
+      FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND detector = 'energy_vi_mismatch' AND LOWER(cluster) = 'agra'
+
+  - q: ["Hidden outage pockets DT-wise", "which DTs have the most hidden outage meters"]
+    note: "dtr_code is unique only within a feeder ('DT01', '1' repeat across feeders): group by feeder_code, dtr_code."
+    sql: |
+      SELECT MAX(data_date) AS data_month, feeder_code, dtr_code, COUNT(DISTINCT meter_no) AS meters_flagged
+      FROM hes_gold.hidden_outage_summary WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND detector <> 'abnormal_current_flow' AND dtr_code IS NOT NULL
+      GROUP BY feeder_code, dtr_code ORDER BY meters_flagged DESC LIMIT 10
+
+  - q: ["Total anomalies by check family", "anomalies family-wise", "power quality anomalies only"]
+    note: "Families as the dashboard picker: Theft & tamper, Load, Power quality, Meter & data. Totals are anomaly flags (a meter flagged by two checks counts in both)."
+    sql: |
+      SELECT MAX(data_date) AS data_month,
+             CASE WHEN anomaly_type IN ('Theft_Suspect_Flags', 'Load_Diversion', 'Tamper_Events') THEN 'Theft & tamper'
+                  WHEN anomaly_type IN ('MD_Breach_Risk', 'Consumers_With_Load_Violation') THEN 'Load'
+                  WHEN anomaly_type IN ('Data_Quality_Issue', 'Consumption_Spike_Drop') THEN 'Meter & data'
+                  ELSE 'Power quality' END AS check_family,
+             SUM(distinct_meters) AS anomaly_flags,
+             ROUND(SUM(distinct_meters) * 100.0 / SUM(SUM(distinct_meters)) OVER (), 1) AS share_pct
+      FROM hes_gold.total_anomalies_detected
+      WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+      GROUP BY 2 ORDER BY anomaly_flags DESC
+
+  - q: ["Most common combinations of repeat anomaly checks", "which checks flag repeat anomaly meters together"]
+    sql: |
+      SELECT MAX(data_date) AS data_month, flagged_kpis AS checks, COUNT(DISTINCT meter_no) AS meters
+      FROM hes_gold.repeat_anomaly_tracking
+      WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+      GROUP BY flagged_kpis ORDER BY meters DESC LIMIT 8
+
+  - q: ["Top 10 feeders by theft risk in Agra", "feeders with most at-risk consumers in Agra"]
+    note: "Board card since 30 Nov 2026: top 10 feeders by at-risk consumers inside the selected area."
+    sql: |
+      SELECT MAX(data_date) AS data_month, feeder_code, COUNT(DISTINCT meter_no) AS consumers_at_risk,
+             COUNT(DISTINCT meter_no) FILTER (WHERE theft_flag) AS theft_suspects,
+             COUNT(DISTINCT meter_no) FILTER (WHERE diversion_flag) AS diversion_suspects
+      FROM hes_gold.theft_risk_by_area
+      WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND LOWER(cluster) = 'agra' AND feeder_code IS NOT NULL
+      GROUP BY feeder_code ORDER BY consumers_at_risk DESC LIMIT 10
+
+  - q: ["Theft suspects August vs June", "compare theft suspects of August with June", "reduction in theft events August compared with June"]
+    note: "Any two months (board since 30 Nov 2026): each month's own suspects = SUM(curr_suspects) of that month; June 2026 has no row (0 suspects, too few days), so the % is not measurable. Added / removed exist only for consecutive months."
+    sql: |
+      SELECT COALESCE(SUM(curr_suspects) FILTER (WHERE data_date = DATE '2026-06-01'), 0) AS june_suspects,
+             COALESCE(SUM(curr_suspects) FILTER (WHERE data_date = DATE '2026-08-01'), 0) AS august_suspects,
+             ROUND((COALESCE(SUM(curr_suspects) FILTER (WHERE data_date = DATE '2026-06-01'), 0)
+                    - COALESCE(SUM(curr_suspects) FILTER (WHERE data_date = DATE '2026-08-01'), 0)) * 100.0
+                   / NULLIF(COALESCE(SUM(curr_suspects) FILTER (WHERE data_date = DATE '2026-06-01'), 0), 0), 2) AS reduction_pct
+      FROM hes_gold.theft_reduction_trend
+      WHERE data_date IN (DATE '2026-06-01', DATE '2026-08-01')
+
+  - q: ["Day-wise loading bands of DT IND/DAN/DT033", "asset loading spread of a DT per day", "how many half-hours was DT X above rating each day"]
+    note: "dt_loading_daily = the Asset Loading Spread: half-hours per loading band per DT per day."
+    sql: |
+      SELECT data_date, loading_band, SUM(slot_count) AS half_hours, MAX(day_slots) AS readings_that_day
+      FROM hes_gold.dt_loading_daily
+      WHERE month_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c) AND dtr_code = 'IND/DAN/DT033'
+      GROUP BY data_date, loading_band ORDER BY data_date, loading_band
+
+  - q: ["DTs above rating day-wise", "how many DTs went above rating each day"]
+    sql: |
+      SELECT data_date, COUNT(DISTINCT meter_no) FILTER (WHERE loading_band IN ('100-120%', '>120%')) AS dts_above_rating,
+             COUNT(DISTINCT meter_no) AS dts_reporting
+      FROM hes_gold.dt_loading_daily
+      WHERE month_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
+      GROUP BY data_date ORDER BY data_date

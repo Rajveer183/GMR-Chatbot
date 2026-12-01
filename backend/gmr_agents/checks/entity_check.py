@@ -434,7 +434,8 @@ _MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", 
 # Technical dashboard cards (power quality / DT load / load violation): one row per meter (or DT) per month.
 _TECHNICAL_TABLES = ("voltage_deviation_index", "voltage_fluctuation_index", "voltage_unbalance_index", "voltage_drop",
                      "current_unbalance", "pct_time_out_of_band", "pct_time_current_imbalance", "low_voltage_pockets",
-                     "low_voltage_pockets_meters", "dt_loading", "dt_peak_loading", "dt_peak_loading_feeder",
+                     "low_voltage_pockets_meters", "high_voltage_pockets", "high_voltage_pockets_meters",
+                     "dt_loading", "dt_loading_daily", "dt_peak_loading", "dt_peak_loading_feeder",
                      "dt_load_kva", "dt_load_rise", "load_violation", "load_assessed_consumers",
                      # 10 Nov 2026: Operation Analytics / Parameters, power factor, theft, energy audit cards
                      "voltage_imbalance", "current_imbalance", "voltage_imbalance_alerts", "current_imbalance_alerts",
@@ -877,11 +878,12 @@ def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
                                 "'ht', 'dtr' = DT meters, 'feeder'; consumers = role IN ('1ph','3ph','ht'))")
         # A meter can sit in several low-voltage bands: a Total over band rows counts it twice. Live 6 Nov:
         # ROLLUP (band, ageing_bucket) over SUM(unique_meter_count) said 891,805 meters (card: 621,312 distinct).
-        if "low_voltage_pockets" in used and re.search(r"sum\s*\(\s*unique_meter_count\s*\)", low) \
-                and re.search(r"\brollup\b", low):
-            problems.append("low-voltage meters in several bands are counted once per band: no ROLLUP Total over "
-                            "SUM(unique_meter_count) -- give the per-band rows, and the total as COUNT(DISTINCT "
-                            "meter_no) FROM hes_gold.low_voltage_pockets_meters")
+        for side in ("low", "high"):     # high-voltage pockets (30 Nov 2026) mirror the low ones
+            if f"{side}_voltage_pockets" in used and re.search(r"sum\s*\(\s*unique_meter_count\s*\)", low) \
+                    and re.search(r"\brollup\b", low):
+                problems.append(f"{side}-voltage meters in several bands are counted once per band: no ROLLUP Total "
+                                "over SUM(unique_meter_count) -- give the per-band rows, and the total as "
+                                f"COUNT(DISTINCT meter_no) FROM hes_gold.{side}_voltage_pockets_meters")
         # DT loading bands include their lower edge ('>120%' = 120 and above). Live 6 Nov: 'DT-days with peak loading
         # above 120%' filtered peak_pct_loading > 120 -> 758 (card 779; 21 DT-days sit at exactly 120%).
         if {"dt_load_kva", "dt_loading"} & set(used) and re.search(

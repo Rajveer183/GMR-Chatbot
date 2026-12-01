@@ -134,16 +134,16 @@ metrics:
     date: end_date
   # ---------------- MDM (Athena, one month per query; default = latest complete month) ----------------
   comm_failures:
-    name: Meters stopped communicating (silent 3+ days)
-    words: [stopped communicating, silent, not reporting, never reported]
+    name: Meter not communicating (stopped 3+ days or intermittent)
+    words: [stopped communicating, silent, not reporting, never reported, intermittent, weak signal]
     table: hes_gold.communication_failures
-    measure: "one row per silent meter per month: COUNT(*); never reported = COUNT_IF(never_reported)"
+    measure: "one row per problem meter per month: COUNT(*) GROUP BY comm_status ('Stopped communicating' / 'Intermittent'); never reported = COUNT_IF(never_reported); weak signal = COUNT_IF(signal_strength = 'Weak signal')"
     date: data_date = month 1st
   data_completeness:
-    name: Data quality (partial days, completeness %)
-    words: [data quality, completeness, partial days, missing data]
-    table: hes_gold.data_quality_issues
-    measure: "COUNT(*) meters; ROUND(AVG(avg_completeness_pct), 2); COUNT_IF(partial_days > 0)"
+    name: Data quality issues (missing readings, impossible voltage / demand, intermittent)
+    words: [data quality, completeness, partial days, missing data, voltage above 300, wrong scale, intermittent]
+    table: hes_gold.data_quality_issues_daily
+    measure: "per issue COUNT(DISTINCT meter_no) meters, COUNT(*) meter-days, AND NOT hes_dump_day; intermittent = hes_gold.data_quality_issues COUNT_IF(is_intermittent)"
     date: data_date = month 1st
   feeder_loss:
     name: Feeder loss % / energy gap
@@ -189,9 +189,9 @@ metrics:
     date: data_date = month 1st
   hidden_outage:
     name: Hidden outage meters
-    words: [hidden outage, hidden power event, outage not recorded, unreported data gap, abnormal current]
+    words: [hidden outage, hidden power event, outage not recorded, unreported data gap, energy v-i mismatch]
     table: hes_gold.hidden_outage_summary
-    measure: "COUNT(DISTINCT meter_no); by detector GROUP BY detector"
+    measure: "COUNT(DISTINCT meter_no) WHERE detector <> 'abnormal_current_flow'; by detector GROUP BY detector"
     date: data_date = month 1st
   mapping_audit:
     name: Consumer-to-feeder mapping audit

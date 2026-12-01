@@ -516,7 +516,7 @@ _TECHNICAL_RES = (
     # MD breach / load diversion (consumers): before load violation ('above 120% of sanctioned load'); DT / feeder /
     # 'violat' wording stays with mdm_dt_load / mdm_load_violation.
     ("mdm_overload_diversion", re.compile(
-        r"^(?!.*\b(?:dts?|dtrs?|transformers?|feeders?)\b)(?!.*\bviolat)"
+        r"^(?!.*\b(?:dts?|dtrs?|transformers?|feeders?)\b)(?!.*\bviolat)(?!.*\b18\s*kw\b)"
         r".*(?:\bmd breach|\bbreach risk|\boverload(?:ed|ing)? risk|\bmd risk|\brisk buckets?\b"
         r"|\b(?:90|106)\s*-\s*(?:105|120)\s*%|\bunder 90\s*%"
         r"|\b(?:above|over|more than|exceed\w*|>)\s*(?:90|100|105|106|120)\s*%[^?]*\b(?:sanctioned|maximum demand|md)\b"
@@ -535,7 +535,10 @@ _TECHNICAL_RES = (
         r"|\bby anomaly|\brepeat(?:ed)? anomal\w*|\b(?:most common|which|top) anomal\w*"
         r"|\bevening[- ](?:high|heavy|consumption|pattern)|\bday[ /-]?night pattern|\bnight[- ]zero"
         r"|\bflagged by (?:\d+|three|five|seven|nine|multiple|several) (?:kpis?|detectors?)"
-        r"|\b(?:multiple|several|\d+ or more) (?:kpis|detectors)\b|\bfield[- ]visit candidates?", re.I)),
+        r"|\b(?:multiple|several|\d+ or more) (?:kpis|detectors)\b|\bfield[- ]visit candidates?"
+        # 30 Nov 2026 dashboard: repeat tiles 'Having 9 or more KPI Detects', Total Anomalies check-family picker.
+        r"|\bkpi detects?\b|\banomal\w*\b[^?]*\bfamil\w*|\bfamil\w*\b[^?]*\banomal\w*"
+        r"|\b(?:power quality|load|meter (?:&|and) data|theft (?:&|and) tamper) anomal\w*", re.I | re.S)),
     # Operation Analytics 3-sigma imbalance cards; the lookahead keeps every Power Quality phrasing (unbalance,
     # VUI, index, % time / 10% / unacceptable / compliance, phase voltage|current imbalance) on mdm_power_quality.
     ("mdm_phase_imbalance", re.compile(
@@ -556,7 +559,9 @@ _TECHNICAL_RES = (
         r"|\bcurrent (?:flow\w* )?(?:during|in(?:side)?) (?:a |the )?(?:reported )?outage|\bpower during (?:a |the )?(?:reported )?outage"
         r"|\bcurrent without voltage|\bmissing readings? (?:during|in(?:side)?) (?:an? |the )?outage"
         # Card names since 26 Nov 2026 (dashboard): 'Unreported Data Gaps', energy during a reported outage.
-        r"|\bunreported data gaps?\b|\benergy (?:recorded |flowing )?(?:during|in(?:side)?) (?:a |the )?reported outage", re.I)),
+        r"|\bunreported data gaps?\b|\benergy (?:recorded |flowing )?(?:during|in(?:side)?) (?:a |the )?reported outage"
+        r"|\bv[- ]?i mismatch|\benergy\s*(?:/|and)\s*(?:v[- ]?i|voltage)\b[^?]*\bmismatch|\bcurrent (?:but|with) no energy"
+        r"|\benergy without (?:voltage|current)", re.I | re.S)),
     ("mdm_reverse_flow", re.compile(
         r"\breverse (?:flow|energy|power)|\bnet[- ]?meter\w*\b[^?]*\bexport|\bexport\w*\b[^?]*\bnet[- ]?meter|\bnon[- ]net\b"
         r"|\bkwh export|\bexport(?:ing|ed)? (?:energy|power|kwh|units)\b", re.I)),
@@ -567,7 +572,11 @@ _TECHNICAL_RES = (
     ("mdm_meter_data", re.compile(
         r"\bdata quality|\bpartial days?\b|\bdata completeness|\bcompleteness\b|\bmissing blocks?\b|\bincomplete (?:data|days?|readings?)"
         r"|\bhow complete\b[^?]*\bdata\b|\bstopped (?:communicat|reporting|sending)|\b(?:not|non)[- ]?communicating\b|\blast reading"
-        r"|\bsilent meters?\b|\bgone silent|\bwent silent|\blast (?:seen|communicat\w*)\b|\bdays since last|\bnever reported\b|\bsilence period", re.I)),
+        r"|\bsilent meters?\b|\bgone silent|\bwent silent|\blast (?:seen|communicat\w*)\b|\bdays since last|\bnever reported\b|\bsilence period"
+        # 30 Nov 2026 dashboard: Data Quality issue tiles, Meter Not Communicating signal strength.
+        r"|\bvoltage above 300|\babove 300\s*v|\bwrong[- ]scale|\bonly one reading|\bone reading (?:a day|missing)"
+        r"|\b(?:1|one|47) blocks?\b|\b47 of 48\b|\b2-46 blocks?\b|\bmd above 18|\babove 18\s*kw|\bintermittent\b"
+        r"|\bsignal strength|\b(?:weak|strong) signal|\btsp ?1?\b|\bdbm\b|\bdelivery[- ]cut|\bdump days?\b", re.I)),
     ("mdm_energy_loss", re.compile(
         r"\bfeeder[- ]?(?:wise )?loss|\b(?:lt|dt|dtr|transformer|line|technical|t ?& ?d|distribution|network) loss"
         r"|\benergy (?:gap|audit|accounting|loss|lost|missing|balance)|\bat ?& ?c\b|\batc loss|\bconsumption comparison"
@@ -627,7 +636,9 @@ _TECHNICAL_TABLE_WORDS = {
         (r".", ("tamper_alerts",)),
     ),
     "mdm_power_quality": (
-        (r"low[- ]voltage|\bpockets?\b", ("low_voltage_pockets_meters", "low_voltage_pockets")),
+        (r"high[- ]voltage|over[- ]?voltage pockets?|above (?:the )?(?:voltage )?tolerance for",
+         ("high_voltage_pockets_meters", "high_voltage_pockets")),
+        (r"low[- ]voltage|^(?!.*high[- ]voltage).*\bpockets?\b", ("low_voltage_pockets_meters", "low_voltage_pockets")),
         (r"\bvdi\b|deviation", ("voltage_deviation_index",)),
         (r"\bvfi\b|fluctuat|\bdips?\b|surges?|stabil|swing", ("voltage_fluctuation_index",)),
         (r"\bvui\b|voltage (?:unbalance|imbalance)|phase voltage", ("voltage_unbalance_index",)),
@@ -642,6 +653,8 @@ _TECHNICAL_TABLE_WORDS = {
     "mdm_dt_load": (
         (r"\brise\b|\brose\b|\bfell\b|\bdrops?\b|change|last month|increase|decrease", ("dt_load_rise",)),
         (r"\bkva\b|profile|duration|stressed|hours|dt[- ]days", ("dt_load_kva",)),
+        (r"asset loading spread|day[- ]?wise|daily|each day|per day|on \d{1,2}(?:st|nd|rd|th)? (?:jun|jul|aug)",
+         ("dt_loading_daily",)),
         (r"\bfeeders?\b", ("dt_peak_loading_feeder",)),
         (r"monthly peak|above rating|never above|time above|% ?dt loading|dt loading", ("dt_loading",)),
         (r"peak|overload|underload|90", ("dt_peak_loading",)),
@@ -655,11 +668,12 @@ _TECHNICAL_TABLE_WORDS = {
         (r".", ("overload_md_breach", "load_assessed_consumers")),
     ),
     "mdm_theft_anomaly": (
-        (r"repeat|flagged by|(?:multiple|several|\d+ or more) (?:kpis|detectors)|combination|field[- ]visit",
+        (r"repeat|flagged by|(?:multiple|several|\d+ or more) (?:kpis|detectors)|combination|field[- ]visit|kpi detects?",
          ("repeat_anomaly_tracking",)),
         (r"anomal", ("total_anomalies_detected",)),
         (r"reduc|went down|go(?:ne)? down|decrease|fell|compared? (?:to|with) (?:last month|june|july)"
-         r"|vs\.? last month|month[- ]on[- ]month", ("theft_reduction_trend",)),
+         r"|vs\.? last month|month[- ]on[- ]month|compared? (?:to|with) (?:august|any)|\bvs\.? (?:june|july|august)\b",
+         ("theft_reduction_trend",)),
         (r"risk|areas?\b|where\b|hotspot", ("theft_risk_by_area",)),
         (r".", ("energy_theft_suspect",)),
     ),
@@ -680,9 +694,12 @@ _TECHNICAL_TABLE_WORDS = {
     ),
     "mdm_reverse_flow": ((r".", ("reverse_flow",)),),
     "mdm_meter_data": (
-        (r"communicat|silent|silence|last (?:seen|reading)|never reported|days since", ("communication_failures",)),
-        (r"week|daily|day[- ]?wise|each day|per day|by day|by date", ("data_quality_issues_daily", "data_quality_issues")),
-        (r".", ("data_quality_issues",)),
+        (r"communicat|silent|silence|last (?:seen|reading)|never reported|days since|signal|\btsp|\bdbm\b",
+         ("communication_failures",)),
+        (r"intermittent|partial[- ]day %|completeness|days with data", ("data_quality_issues",)),
+        # The Data Quality tiles (one per issue) read the daily table since 30 Nov 2026; the monthly one rides along
+        # for Intermittent data.
+        (r".", ("data_quality_issues_daily", "data_quality_issues")),
     ),
     "mdm_hidden_outage": (
         (r"\bslots?\b|half[- ]hour|time ?line|when exactly|which times", ("hidden_outage_events", "hidden_outage_summary")),

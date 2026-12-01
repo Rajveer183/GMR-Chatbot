@@ -1,5 +1,5 @@
 {
-  "built_at": 1796029414.903484,
+  "built_at": 1796120282.2647948,
   "allowlist": [
     "hes_gold.communication_failures",
     "hes_gold.consumption_spike_drop",
@@ -16,6 +16,7 @@
     "hes_gold.dt_load_profile",
     "hes_gold.dt_load_rise",
     "hes_gold.dt_loading",
+    "hes_gold.dt_loading_daily",
     "hes_gold.dt_loss",
     "hes_gold.dt_loss_consumers",
     "hes_gold.dt_peak_loading",
@@ -27,6 +28,8 @@
     "hes_gold.feeder_loss_consumers",
     "hes_gold.hidden_outage_events",
     "hes_gold.hidden_outage_summary",
+    "hes_gold.high_voltage_pockets",
+    "hes_gold.high_voltage_pockets_meters",
     "hes_gold.load_assessed_consumers",
     "hes_gold.load_diversion",
     "hes_gold.load_violation",
@@ -2827,7 +2830,7 @@
       "table_name": "low_voltage_pockets",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 9238,
+      "row_count": 9241,
       "engine": "athena",
       "columns": [
         {
@@ -2942,7 +2945,7 @@
       "table_name": "low_voltage_pockets_meters",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 1241544,
+      "row_count": 1241560,
       "engine": "athena",
       "columns": [
         {
@@ -3075,6 +3078,258 @@
         },
         {
           "table_name": "low_voltage_pockets_meters",
+          "column_name": "mapping_confidence",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Mapping Confidence",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "high_voltage_pockets",
+      "database": "hes_gold",
+      "domain": "mdm",
+      "row_count": 3671,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "category",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Category",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "band",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Band",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "ageing_bucket",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Ageing Bucket",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "unique_meter_count",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Unique Meter Count",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "total_block_count",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Total Block Count",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets",
+          "column_name": "total_day_count",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Total Day Count",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "high_voltage_pockets_meters",
+      "database": "hes_gold",
+      "domain": "mdm",
+      "row_count": 98803,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "category",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Category",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "cluster",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cluster",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "feeder_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Feeder Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "dtr_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Dtr Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "band",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Band",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "band_blocks",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Band Blocks",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "phases_affected",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Phases Affected",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
+          "column_name": "ageing_bucket",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Ageing Bucket",
+          "sample_values": null
+        },
+        {
+          "table_name": "high_voltage_pockets_meters",
           "column_name": "mapping_confidence",
           "role": "dimension",
           "sql_type": "varchar",
@@ -3305,6 +3560,176 @@
           "role": "measure",
           "sql_type": "double",
           "header_label": "Peak Load Kva",
+          "sample_values": null
+        }
+      ],
+      "join_candidates": []
+    },
+    {
+      "table_name": "dt_loading_daily",
+      "database": "hes_gold",
+      "domain": "mdm",
+      "row_count": 2704517,
+      "engine": "athena",
+      "columns": [
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "month_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Month Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "data_date",
+          "role": "date",
+          "sql_type": "date",
+          "header_label": "Data Date",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "discom_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Discom Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "cluster",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Cluster",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "zone",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Zone",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "circle",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Circle",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "sub_division",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Sub Division",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "feeder_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Feeder Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "dtr_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Dtr Code",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "mapping_confidence",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Mapping Confidence",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "dtr_rating_kva",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Dtr Rating Kva",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "dtr_rating_ambiguous",
+          "role": "dimension",
+          "sql_type": "boolean",
+          "header_label": "Dtr Rating Ambiguous",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "ct_ratio",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Ct Ratio",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "ct_multiplier",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Ct Multiplier",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "meter_no",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Meter No",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "loading_band",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Loading Band",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "slot_count",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Slot Count",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "day_slots",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Day Slots",
+          "sample_values": null
+        },
+        {
+          "table_name": "dt_loading_daily",
+          "column_name": "pct_of_slots",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Pct Of Slots",
           "sample_values": null
         }
       ],
@@ -5895,7 +6320,7 @@
       "table_name": "data_quality_issues",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 11443241,
+      "row_count": 11438494,
       "engine": "athena",
       "columns": [
         {
@@ -6033,6 +6458,94 @@
           "sql_type": "varchar",
           "header_label": "Mapping Confidence",
           "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "meter_make",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Make",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "data_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Data Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "fleet_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Fleet Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "is_intermittent",
+          "role": "dimension",
+          "sql_type": "boolean",
+          "header_label": "Is Intermittent",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "one_block_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "One Block Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "blocks_47_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Blocks 47 Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "voltage_above_300_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Voltage Above 300 Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "wrong_scale_voltage_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Wrong Scale Voltage Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "md_above_18kw_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Md Above 18Kw Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "max_voltage",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Max Voltage",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues",
+          "column_name": "max_kw",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Max Kw",
+          "sample_values": null
         }
       ],
       "join_candidates": []
@@ -6041,7 +6554,7 @@
       "table_name": "data_quality_issues_daily",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 79357,
+      "row_count": 43029176,
       "engine": "athena",
       "columns": [
         {
@@ -6179,6 +6692,38 @@
           "sql_type": "varchar",
           "header_label": "Week Label",
           "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues_daily",
+          "column_name": "issue",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Issue",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues_daily",
+          "column_name": "value",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Value",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues_daily",
+          "column_name": "hes_dump_day",
+          "role": "dimension",
+          "sql_type": "boolean",
+          "header_label": "Hes Dump Day",
+          "sample_values": null
+        },
+        {
+          "table_name": "data_quality_issues_daily",
+          "column_name": "meter_make",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Meter Make",
+          "sample_values": null
         }
       ],
       "join_candidates": []
@@ -6187,7 +6732,7 @@
       "table_name": "communication_failures",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 1819084,
+      "row_count": 3299212,
       "engine": "athena",
       "columns": [
         {
@@ -6333,6 +6878,62 @@
           "sql_type": "varchar",
           "header_label": "Mapping Confidence",
           "sample_values": null
+        },
+        {
+          "table_name": "communication_failures",
+          "column_name": "comm_status",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Comm Status",
+          "sample_values": null
+        },
+        {
+          "table_name": "communication_failures",
+          "column_name": "data_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Data Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "communication_failures",
+          "column_name": "fleet_days",
+          "role": "measure",
+          "sql_type": "bigint",
+          "header_label": "Fleet Days",
+          "sample_values": null
+        },
+        {
+          "table_name": "communication_failures",
+          "column_name": "tsp1",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Tsp1",
+          "sample_values": null
+        },
+        {
+          "table_name": "communication_failures",
+          "column_name": "tsp1_dbm",
+          "role": "measure",
+          "sql_type": "double",
+          "header_label": "Tsp1 Dbm",
+          "sample_values": null
+        },
+        {
+          "table_name": "communication_failures",
+          "column_name": "signal_strength",
+          "role": "dimension",
+          "sql_type": "varchar",
+          "header_label": "Signal Strength",
+          "sample_values": null
+        },
+        {
+          "table_name": "communication_failures",
+          "column_name": "sat_number",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Sat Number",
+          "sample_values": null
         }
       ],
       "join_candidates": []
@@ -6341,7 +6942,7 @@
       "table_name": "hidden_outage_summary",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 1972483,
+      "row_count": 2094233,
       "engine": "athena",
       "columns": [
         {
@@ -6511,6 +7112,14 @@
           "sql_type": "varchar",
           "header_label": "Category",
           "sample_values": null
+        },
+        {
+          "table_name": "hidden_outage_summary",
+          "column_name": "dtr_code",
+          "role": "identifier",
+          "sql_type": "varchar",
+          "header_label": "Dtr Code",
+          "sample_values": null
         }
       ],
       "join_candidates": []
@@ -6519,7 +7128,7 @@
       "table_name": "hidden_outage_events",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 330244269,
+      "row_count": 330686107,
       "engine": "athena",
       "columns": [
         {
@@ -10877,7 +11486,7 @@
       "table_name": "total_anomalies_detected",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 31403,
+      "row_count": 31771,
       "engine": "athena",
       "columns": [
         {
@@ -10967,7 +11576,7 @@
       "table_name": "repeat_anomaly_tracking",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 1442908,
+      "row_count": 2065414,
       "engine": "athena",
       "columns": [
         {
@@ -12017,7 +12626,7 @@
       "table_name": "dim_meter",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 4381272,
+      "row_count": 4520948,
       "engine": "athena",
       "columns": [
         {
@@ -12340,7 +12949,7 @@
       "table_name": "dim_meter_replaced",
       "database": "hes_gold",
       "domain": "mdm",
-      "row_count": 3458220,
+      "row_count": 3531357,
       "engine": "athena",
       "columns": [
         {

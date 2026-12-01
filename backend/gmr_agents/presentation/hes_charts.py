@@ -39,7 +39,7 @@ TABLE_KPI: list[tuple[str, str]] = [
     (r"current_unbalance", "pq_cu"),
     (r"pct_time_out_of_band", "pq_oob"),
     (r"pct_time_current_imbalance", "pq_pci"),
-    (r"low_voltage_pockets(?:_meters)?", "lv_pockets"),
+    (r"(?:low|high)_voltage_pockets(?:_meters)?", "lv_pockets"),   # high pockets: same bands / colours
     (r"dt_loading(?!_daily)", "dt_loading"),
     (r"dt_peak_loading_feeder", "dt_peak_feeder"),
     (r"dt_peak_loading(?!_feeder)", "dt_peak"),
