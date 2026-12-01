@@ -139,6 +139,8 @@ _WITHOUT_SAT_RE = re.compile(r"\b(without|pending|awaiting|no|not)\s+(a\s+)?sat\
                              r"(?:\bnot|n't|\bnever|\byet\s+to)\s+(yet\s+)?(?:been\s+)?(clear(?:ed)?|pass(?:ed)?|through|done)\s+(?:the\s+)?sat\b",
                              re.I)
 _AGEING_RE = re.compile(r"\b(age|ageing|aging|aged|old|older|band|bands|days?|since|how long|stuck|why)\b", re.I)
+# 'eligible pending SAT' / 'eligible meters pending SAT' / 'eligible non-SAT' -- not 'eligible SAT vs pending SAT'.
+_ELIGIBLE_PENDING_RE = re.compile(r"\beligible\s+(?:meters?\s+)?(?:pending|awaiting|non[- ]?sat|without\s+sat)\b", re.I)
 _CONSUMER_RE = re.compile(r"\bconsumers?\b(?!\s*(number|no\b|id\b|name|account|code))", re.I)
 _TYPE_WISE_RE = re.compile(r"\btype[- ]?wise\b|\bby (meter )?types?\b|\btypes? wise\b|\beach type\b", re.I)
 _PLACE_LEVELS = {"circle", "division", "sub_division"}
@@ -358,11 +360,17 @@ def _om_problems(question: str, low: str, asked: str | None = None) -> list[str]
                             "partial uploads, which the card never shows")
     # 'Tickets closed per technician per day' for a place is the team figure. Live 26 Oct: Triveni came back as
     # one row per technician-day, averaged to 1.67 instead of the card's 1.94.
+    # A named technician ('Open tickets with technician "VI MANISH ..."', SQL technician_name ILIKE '%..%') or a
+    # 'who is the laziest' ranking -- in the rewrite or the user's own (Hinglish) words -- is per technician by
+    # design (1 Dec audit: 3 repairs, each one a false alarm).
     if ("gold_om_technician_productivity_" in low and _grouped_by(low, "technician_name")
+            and not re.search(r"\btechnician_name\s*(?:i?like|=)\s*'", low)
             and not re.search(r"\b(top|best|worst|lowest|highest|bottom|most|least|which technician|each technician|"
                               r"technician[- ]?wise|"
-                              r"by technician|per technician (?:list|wise)|technicians|named|support|performer)\b",
-                              asked, re.I)):
+                              r"by technician|per technician (?:list|wise)|technicians|named|support|performer"
+                              r"|with technician|who|kaun|kon|lazi\w*|lazy|aalsi|slowest|fastest)\b"
+                              r"|\bwhich\b[^?]{0,30}\btechnician|\btechnician\s*[\"']",
+                              f"{question} {asked}", re.I)):
         problems.append("O&M productivity for a place is the team figure: one row (or one per place) of SUM(complaint_count) "
                         "/ COUNT(DISTINCT (technician_name, period_start)) -- not one row per technician")
     # Complaint meters by SAT status = the tab's tiles (counts), not a meter list. Live 26 Oct: 'Complaint meters SAT
@@ -427,6 +435,77 @@ _CHANGE_WORDING = re.compile(
     r"\b(?:increas\w*|decreas\w*|ris(?:e|es|ing)|rose|grow(?:s|n|ing|th)?|grew|declin\w*|drop(?:s|ped|ping)?"
     r"|fall(?:s|ing)?|fell|evolv\w*|over time|trend\w*|chang(?:e|es|ed|ing)|getting (?:worse|better)"
     r"|worsen\w*|improv\w*|deteriorat\w*|badh\w*|ghat\w*)\b", re.I)
+
+# One date comparison on a date-like column: `raised_month = DATE '2026-11-01'`, `data_date >= '2026-10-01'`.
+_DATE_CMP = re.compile(r"\b(?:\w+\.)?(\w+)\s*(=|>=|<=|>|<)\s*(?:date\s*)?'(\d{4}-\d{2}-\d{2})'")
+_DATE_BETWEEN = re.compile(r"\b(?:\w+\.)?(\w+)\s+between\s+(?:date\s*)?'(\d{4}-\d{2}-\d{2})'\s+and\s+"
+                           r"(?:date\s*)?'(\d{4}-\d{2}-\d{2})'")
+_DATE_COL = re.compile(r"period_start|date|_at$|day|_month")
+
+
+def _bucket(day, grain: str):
+    return {"month": (day.year, day.month), "quarter": (day.year, (day.month - 1) // 3), "year": day.year}[grain]
+
+
+def _two_periods(low: str) -> bool:
+    """True only when the SQL itself shows two or more separate periods on ONE date column: two different `=` pins,
+    two non-overlapping closed windows (`>= a AND < b`, BETWEEN), or one closed window bucketed by
+    date_trunc('<grain>', that column) / grouped by it and spanning two or more buckets. Open-ended bounds,
+    a lone window (even split by day inside one month), reversed/empty windows and dates on different columns are
+    no evidence."""
+    import datetime as _dt
+    spans: dict[str, set] = {}
+
+    def day(s):
+        try:
+            return _dt.date.fromisoformat(s)
+        except ValueError:
+            return None
+
+    def add(col, a, b):
+        if a and b and a <= b:
+            spans.setdefault(col, set()).add((a, b))
+
+    cmps = [(m.start(), m.end(), m.group(1), m.group(2), day(m.group(3))) for m in _DATE_CMP.finditer(low)
+            if _DATE_COL.search(m.group(1))]
+    used = set()
+    for i, (_, end, col, op, d) in enumerate(cmps):
+        if op == "=":
+            add(col, d, d)
+            continue
+        if i in used or i + 1 >= len(cmps):
+            continue
+        _, _, col2, op2, d2 = cmps[i + 1]
+        if col2 != col or not re.fullmatch(r"\s*and\s*", low[end:cmps[i + 1][0]]):
+            continue
+        lo, hi = (d, d2) if op[0] == ">" and op2[0] == "<" else (d2, d) if op[0] == "<" and op2[0] == ">" else (None, None)
+        if lo is None or hi is None:
+            continue
+        lo_op, hi_op = (op, op2) if op[0] == ">" else (op2, op)
+        lo = lo + _dt.timedelta(days=1) if lo_op == ">" else lo
+        hi = hi - _dt.timedelta(days=1) if hi_op == "<" else hi
+        add(col, lo, hi)
+        used.add(i + 1)
+    for m in _DATE_BETWEEN.finditer(low):
+        if _DATE_COL.search(m.group(1)):
+            add(m.group(1), day(m.group(2)), day(m.group(3)))
+    group_by = " ".join(re.findall(r"\bgroup\s+by\s+(.*?)(?=\border\s+by\b|\bhaving\b|\blimit\b|;|$)", low, re.S))
+    for col, ss in spans.items():
+        ordered = sorted(ss)
+        if any(a[1] < b[0] for a, b in zip(ordered, ordered[1:])):    # two separate periods
+            return True
+        if not group_by:
+            continue
+        grains = re.findall(rf"date_trunc\s*\(\s*'(day|week|month|quarter|year)'\s*,\s*(?:\w+\.)?{col}\b", low)
+        if re.search(rf"\b(?:\w+\.)?{col}\b", group_by):
+            grains.append("month" if "month" in col else "day")
+        # Buckets no finer than a month: one month split by day is still one period.
+        grains = {g if g in ("quarter", "year") else "month" for g in grains}
+        if any(_bucket(a, g) != _bucket(b, g) for g in grains for a, b in ordered):
+            return True
+    return False
+
+
 _MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august",
                                        "september", "october", "november", "december"), 1)}
 
@@ -827,13 +906,21 @@ def group_by_clauses(low: str) -> list[str]:
     return [m.group(1) for m in _GROUP_CLAUSE_RE.finditer(flat)]
 
 
-def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
+def _technical_problems(question: str, sql_texts: list[str], asked: str | None = None) -> list[str]:
     """Technical-card tables (6 Nov 2026 test): answers summed June-August (no month pin) or read August
-    (MAX(data_date), 2-3 days of readings) instead of the dashboard's default month."""
+    (MAX(data_date), 2-3 days of readings) instead of the dashboard's default month. `asked` = the user's own
+    words: the rewrite can drop the trend ('If the trend continues, ...' -> 'How many ... in September 2026?')."""
     problems: list[str] = []
+    said = f"{question} {asked or ''}"
     month_wise = re.search(r"\b(month[- ]?wise|monthly(?! peak)|trend|each month|every month|by month|over (?:the )?months|"
                            r"predict\w*|forecast\w*|project(?:ed|ion)|next month|will be|likely|"
-                           r"june to|from june|month[- ]on[- ]month|compare(?:d)? (?:june|july|august))\b", question, re.I)
+                           r"june to|from june|month[- ]on[- ]month|compare(?:d)? (?:june|july|august))\b", said, re.I)
+    # Change wording ('why has the outage frequency increased', 'is PF getting worse', 'stable month to month',
+    # 'when did anomalies start / peak / return to normal') compares months: a month series answers it, so the
+    # pin-one-month rules below stay quiet for SQL that IS a series (1 Dec audit: 9 repairs, each a false alarm;
+    # 'stable month to month' was narrowed to one month). A sum over every month still fires.
+    changing = bool(_CHANGE_WORDING.search(said) or re.search(
+        r"\bmonth[- ]to[- ]month\b|\bstab(?:le|ility)\b|\banomal\w*[^?]*\b(?:start\w*|peak\w*|normal)\b", said, re.I))
     # 'low PF for 3 or more months' / 'over several months' spans months by design (per meter, see the 'for N+ months'
     # rule in check()): pinning one month would contradict it (19 Nov audit). Gates only the pin rule below.
     persistence = re.search(r"\b(?:for|over|across)\s+(?:\d+|two|three|four|five|six|several|multiple|many)\s*"
@@ -851,7 +938,13 @@ def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
                             "'2026-08-01' GROUP BY data_date (label August partial) -- the 10-day rule only picks the "
                             "default month, it never drops months from a series")
         # reliability_improvement_trends: July holds two comparisons (months on 07-01, halves on 07-16) -> a range.
-        if not month_wise and not persistence and not re.search(r"\b(?:data_date|month_date)\s*(?:=|between\b|in\s*\()", low) \
+        # A month series: grouped by the month column or an open / ranged bound on it -- the default-month
+        # subquery's own GROUP BY month_date / month_date >= DATE '2026-06-01' does not count.
+        own = re.sub(r"select\s+month_date\s+from\s+hes_gold\.dt_load_profile[^)]*", "", low)
+        series = re.search(r"\b(?:data_date|month_date)\b", " ".join(group_by_clauses(own))) \
+            or re.search(r"\b(?:data_date|month_date)\s*>=?", own)
+        if not month_wise and not persistence and not (changing and series) \
+                and not re.search(r"\b(?:data_date|month_date)\s*(?:=|between\b|in\s*\()", low) \
                 and not re.search(r"\bmeter_no\s*=\s*'", low) \
                 and not (used == ["reliability_improvement_trends"] and re.search(r"\bdata_date\s*>=", low)):
             problems.append("these tables hold one row per meter per MONTH: pin one month -- data_date (month_date on "
@@ -947,7 +1040,7 @@ def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
                        "", low)
         grouped = " ".join(re.findall(r"\bgroup\s+by\s+(?:rollup\s*\()?([\w\s,.]+)", outer))   # the GROUP BY lists only
         pinned = re.search(r"\b(?:data_date|month_date)\s*=", outer)   # grouping one pinned month is harmless
-        if not month_wise and not pinned and re.search(r"\b(?:data_date|month_date)\b", grouped) \
+        if not month_wise and not changing and not pinned and re.search(r"\b(?:data_date|month_date)\b", grouped) \
                 and not re.search(r"\b(?:june|july|august|months|vs|versus|compare)\b", question, re.I):
             problems.append("one month was asked (no month-wise / trend wording): pin data_date to the default month "
                             "and do not group by month")
@@ -1505,6 +1598,11 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
             # tiles don't apply (11 Nov retest: refused twice; 'which division has the highest pending SAT' passed).
             and not (_RANKING_RE.search(question) and _grouped_by_place(low)
                      and ("gold_non_sat_ageing_snapshot" in low or "sat_stage is null" in low))
+            # 'ELIGIBLE pending SAT' names one figure -- the Non-SAT card itself (1 Dec audit: 9 of 12 kept repairs
+            # since 10 Nov were this card read as asked, e.g. 'eligible pending SAT meters by zone for Triveni';
+            # the repair could not satisfy the rule and kept the SQL). Plain 'pending SAT' still needs the split.
+            and not (_ELIGIBLE_PENDING_RE.search(f"{question} {asked_words or ''}")
+                     and "gold_non_sat_ageing_snapshot" in low)
             and not ("sat_stage is null" in low and (
                 "gold_non_sat_ageing_snapshot" in low
                 # a ranking / breakdown / what-if splits the snapshot's own flags per row
@@ -1720,7 +1818,7 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     problems += _om_problems(question, low, asked)
     problems += _revenue_journey_problems(question, low, sql_texts, asked)
     problems += _mapping_problems(question, sql_texts)
-    problems += _technical_problems(question, sql_texts)
+    problems += _technical_problems(question, sql_texts, asked)
     problems += _card_problems_nov10(question, sql_texts, asked)
     problems += _meter_reading_problems(question, sql_texts)
     # A ROLLUP / GROUPING SETS total row has NULL in the grouped column: an 'Unmapped' label that does not test
@@ -1810,6 +1908,7 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     # Time breakdown asked but dropped: 'productivity weekly in august' once came back as one
     # monthly figure. An average ('daily average', 'avg monthly') is not a breakdown.
     ql = question.lower()
+    # (A daily-rate what-if keeps this demand on purpose: stats._clearance_lines needs the dated daily series.)
     for unit, ask, bucket in _TIME_BREAKDOWNS:
         if (re.search(ask, ql) and not re.search(rf"\b(?:avg|average|mean)\s+{unit}|\b{unit}\s+{_NOT_BREAKDOWN}", ql)
                 and not _time_grouped(low, bucket)
@@ -1904,8 +2003,9 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
         dated = re.findall(r"(?:period_start|date|_at|_date|day|_month)\w*\s*(?:=|>=|<=|>|<|between)\s*(?:date\s*)?'(\d{4}-\d{2}-\d{2})'", low)
         # A change question ('what is driving the increase in open tickets') compares periods: two or more pinned
         # dates are the comparison, not a leak (30 Nov audit: Oct vs Nov FILTER columns were sent back, the repair
-        # either kept them or dropped the trend). One pinned date still fires.
-        if dated and len(set(dated)) >= 2 and _CHANGE_WORDING.search(f"{question} {asked_words or ''}"):
+        # either kept them or dropped the trend). Two periods must be shown by the SQL itself (_two_periods): one
+        # window's two bounds, one pinned date or dates on unrelated columns still fire.
+        if dated and _CHANGE_WORDING.search(f"{question} {asked_words or ''}") and _two_periods(low):
             dated = []
         if dated:
             problems.append(f"the SQL filters on the date {dated[0]} but the question names no period -- "
@@ -2048,8 +2148,16 @@ _TREND_WORDS_RE = re.compile(r"\b(?:trend\w*|daily|weekly|monthly|day[- ]?wise|w
                              r"overall|doing|health|summary|summari\w*|brief|scorecard|risk\w*|severity)\b", re.I)
 
 
+# Pattern / change / forecast / anomaly questions read installs over time, not one all-time sum (1 Dec audit:
+# 'weekday or seasonal pattern', 'increase in pending installations', 'forecast installations', 'when KPI
+# anomalies started' -- 6 repairs, each a false alarm).
+_INSTALL_OVER_TIME_RE = re.compile(r"\b(?:pattern\w*|season\w*|weekdays?|weekends?|forecast\w*|predict\w*|"
+                                   r"project(?:ed|ions?)|anomal\w*|peak\w*|spikes?|when)\b", re.I)
+
+
 def _install_window_problems(words: str, low: str) -> list[str]:
-    if not _INSTALL_TABLE_RE.search(low) or _TREND_WORDS_RE.search(words):
+    if not _INSTALL_TABLE_RE.search(low) or _TREND_WORDS_RE.search(words) or _CHANGE_WORDING.search(words) \
+            or _INSTALL_OVER_TIME_RE.search(words):
         return []
     if re.search(r"\bperiod_start\s*(?:>=|>|between|=)\s*\(?\s*current_date\b", low) \
             or re.search(r"\border\s+by\s+period_start\s+desc\b[^;]*\blimit\s+\d+", low):
