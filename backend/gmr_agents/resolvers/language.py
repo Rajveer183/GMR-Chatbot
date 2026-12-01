@@ -408,9 +408,59 @@ Translate every value of ITEMS into TARGET and reply with JSON only: {{"items": 
 - Write in the script TARGET names (Hindi / Marathi = Devanagari, Tamil = Tamil script ...); only Hinglish and English use Roman letters.
 - Keep technical terms and abbreviations ({_TERMS}) as they are. Tokens NM1, NM2 ... stand for project / place / OEM names: keep each one exactly as written (the name is put back afterwards).
 - Translate the meaning naturally, the way a colleague would say it -- not word for word. Keep the same facts, order and markdown / bullet structure; add nothing.
+- Keep the nuance exactly: every negation (not, no, never, none, without, not yet), every direction (rose / fell, higher / lower, more / less, above / below, behind / ahead), every qualifier (about, at least, at most, only, so far, still, already, expected) and how sure the original is (a likely cause stays likely, a verdict stays a verdict). The tone stays that of a professional analyst briefing a manager.
+- Grammar: complete, correct sentences in TARGET -- right gender / number agreement, postpositions and verb forms, standard spelling; no half-translated English sentences.
+- Audience: utility (DISCOM) staff in India. Use the respectful register (Hindi 'aap', never 'tum') and the everyday words they use at work; replace English idioms with a plain equivalent (never translate an idiom literally); keep lakh / crore, Rs and Indian date order as in the original.
 - Keys kpis.* / charts.* / tables.* / col.* are short labels and column headers: translate them as short labels (a few words, no sentence). Keys followups.* are questions a user can ask next: translate them as natural questions, the way that user would type them.
 - If a value is already in TARGET, return it unchanged.
 - {injection.UNTRUSTED_RULE}"""
+
+# --------------------------------------------------------------------------- #
+# Translation quality checks (code only): a translation that likely changed the meaning is not shown.
+# --------------------------------------------------------------------------- #
+
+_LABEL_KEYS = ("kpis.", "charts.", "tables.", "col.")
+# 'no' as in 'Consumer no. 123' / 'ticket no: 45' is a number label, not a negation.
+_EN_NEGATION_RE = re.compile(r"\b(?:not|never|none|nothing|nobody|without|cannot)\b|n't\b|\bno\b(?!\s*[.:#]|\s+\d)", re.I)
+# Standalone negation words per language. Tamil / Telugu / Kannada / Malayalam mark negation inside the verb,
+# so a word check would reject good translations there: they are left out.
+_NEGATION_WORDS = {
+    "hi": ("नहीं", "नही", "न ", "मत", "बिना", "कोई नहीं", "शून्य"),
+    "mr": ("नाही", "नाहीत", "न ", "नको", "शिवाय", "विना", "शून्य"),
+    "hinglish": ("nahi", "nahin", "nhi", "na ", "mat ", "bina", "koi nahi", "zero", "not", "no "),
+    "bn": ("না", "নি", "নয়", "নেই", "ছাড়া", "শূন্য"),
+    "gu": ("નથી", "ન ", "નહીં", "નહિ", "વગર", "વિના", "શૂન્ય"),
+    "pa": ("ਨਹੀਂ", "ਨਾ ", "ਬਿਨਾਂ", "ਬਿਨਾ", "ਸਿਫ਼ਰ"),
+}
+_MD_BOLD_RE = re.compile(r"\*\*")
+
+
+def translation_problems(original: str, translated: str, target: str, sentence: bool = True) -> list[str]:
+    """Signs a translation lost or broke the original's meaning (empty = looks faithful):
+    a negation dropped, bullet / bold structure changed, text cut off or padded."""
+    problems: list[str] = []
+    orig, text = str(original or "").strip(), str(translated or "").strip()
+    if not orig or not text:
+        return problems
+    lines = lambda s: sum(1 for ln in s.splitlines() if re.match(r"^\s*(?:[•\-\*·]|\d{1,2}[.)])\s+", ln))
+    if lines(orig) != lines(text):
+        problems.append(f"bullet lines {lines(orig)} -> {lines(text)}")
+    if len(_MD_BOLD_RE.findall(text)) % 2:
+        problems.append("unbalanced bold marks")
+    if sentence and len(orig) >= 40:
+        # Indic scripts run about as long as English in characters; far shorter = dropped content, far longer = added.
+        ratio = len(text) / len(orig)
+        if not 0.4 <= ratio <= 3.0:
+            problems.append(f"length ratio {ratio:.2f}")
+        if re.search(r"[.!?।)%]\s*$", orig) and re.search(r"[,;:(\-–]\s*$", text):
+            problems.append("cut off")
+    if sentence and target in _NEGATION_WORDS and _EN_NEGATION_RE.search(orig):
+        low = f" {text.lower()} "
+        if not any(w.lower() in low for w in _NEGATION_WORDS[target]):
+            problems.append("negation lost")
+    # No doubled-word rule: Hindi / Bengali reduplication ('अलग अलग', 'धीरे धीरे') is correct grammar.
+    return problems
+
 
 # The script a translation into each language must be written in (script_of() names)
 _SCRIPT_OF = {"hi": "deva", "mr": "deva", "bn": "bn", "ta": "ta", "te": "te", "gu": "gu", "pa": "pa", "kn": "kn",
@@ -569,6 +619,12 @@ def _translate_call(items: dict[str, str], target: str) -> dict[str, str] | None
         if not (in_script(text, script) if script != "latin" else script_of(text) == "latin"):
             # Seen live: 'hi' came back as Roman-script Hinglish. Wrong script = not translated.
             log.warning("translate: %s is not in %s script -- original kept", k, target)
+            continue
+        problems = translation_problems(original, text, target, sentence=not k.startswith(_LABEL_KEYS))
+        if problems:
+            # A likely mistranslation (lost 'not', broken bullets, cut-off text): not shown -- retried once, else
+            # the original English stays and the UI says the translation is unavailable.
+            log.warning("translate: %s rejected (%s) -- original kept", k, "; ".join(problems))
             continue
         out[k] = text
     return out

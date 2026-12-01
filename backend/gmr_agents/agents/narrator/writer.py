@@ -13,7 +13,8 @@ from gmr_agents.catalog import business_rules
 from gmr_agents.ops import answer_cache
 from gmr_agents.resolvers import language
 from gmr_agents.guards import injection
-from gmr_agents.checks import extreme_check, freshness, grounding, number_check, wording_check, year_check
+from gmr_agents.checks import (concise, extreme_check, format_check, freshness, grounding, number_check, readability,
+                               wording_check, year_check)
 import logging
 from gmr_agents.agents.common import _ALL_TIME_LEAD_RE, _ANSWER_ROWS, _PAST_DATE_RE, _PERIOD_RE, _emit, _step, _today
 from gmr_agents.agents.followups import _followup_options, _options_text, _pick_followups
@@ -223,6 +224,17 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         parts.append(f"RESULT {i} -- {ex['purpose']} ({ex_n} row(s)):\n" + injection.wrap(ex_preview, "database"))
     if options:
         parts.append(_options_text(options))
+    # The user's own format ask ('in 3 bullets', 'one line', 'briefly', 'yes or no'): one line, only when asked
+    # (checks/format_check.py) -- every other question's prompt is unchanged.
+    fmt = format_check.asked(state["question"], str(triage.get("question") or ""))
+    if fmt:
+        parts.append(format_check.prompt_line(fmt))
+        _step(state, "format_ask", time.perf_counter(), spec=fmt)
+    # The style the user asked for ('in simple words', 'formal, for the MD', 'technical'): one TONE line, only then.
+    style = readability.tone(state["question"])
+    if style:
+        parts.append(readability.prompt_line(style))
+        _step(state, "tone_ask", time.perf_counter(), tone=style)
     # Lost-in-the-middle: the question is restated last, where long prompts are attended best.
     parts.append(f"ANSWER THIS QUESTION FROM RESULT (and FACTS): {triage['question']}")
     prompt = "\n".join(parts)
@@ -297,6 +309,28 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         if left:
             summary = wording_check.drop_sentences(summary, left)
         insights = [i for i in insights if not wording_check.squashed_runs(i)]
+        if state.get("emit") is not None:
+            _emit(state, "summary_replace", text=summary)
+
+    # Instruction following: the format the user asked for. One correction call names what was missed; what is
+    # still off after the other checks is reshaped by code at the end (whole sentences / bullets only).
+    missed = format_check.violations(summary, fmt)
+    # Reading level (Flesch-Kincaid, English): measured on every answer; only an asked style that the answer
+    # clearly misses (simple asked, grade 13 written) joins the same single correction call.
+    grade = readability.fk_grade(summary) if writing == "en" else None
+    if grade is not None:
+        state["readability"] = {"fk_grade": grade, "target": readability.target_grade(style), "tone": style}
+        if style in ("simple", "casual") and grade > readability.target_grade(style) + 2:
+            missed.append(f"the user asked for {style} language; the answer reads at grade {grade:.0f} -- use shorter "
+                          "sentences and everyday words, and give each abbreviation's meaning")
+    if missed:
+        _step(state, "format_check", time.perf_counter(), missed=missed)
+        redo = llm_gateway.chat_json(
+            "answer", prompt + "\n\nYOUR PREVIOUS ANSWER:\n" + json.dumps({"summary": summary}, ensure_ascii=False)
+            + f"\nFIX THIS: {'; '.join(missed)}. Rewrite it accordingly, keeping the same figures. "
+              "Same JSON format.", system=_ANSWER_SYSTEM, max_tokens=config.LLM_MAX_TOKENS_ANSWER)
+        if redo is not None and str(redo.data.get("summary") or "").strip():
+            summary = language.ascii_digits(str(redo.data["summary"])).strip()
         if state.get("emit") is not None:
             _emit(state, "summary_replace", text=summary)
 
@@ -443,6 +477,39 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
             _emit(state, "summary_replace", text=summary)
     insights = [wording_check.plain_columns(month_words(number_check.group_digits(i, frames), frames), frames,
                                             plan.get("labels")) for i in insights]
+    if writing == "en":
+        # Clarity: an over-long sentence split at its clause joints (punctuation only); in the simple style, each
+        # programme acronym spelled out at its first mention. Code only; figures never change.
+        # Language quality first (checks/concise.py): fluff trimmed, repeated ideas merged, insights that only
+        # restate the summary dropped. Lines / bullets / labels / tables stay; a figure is never lost.
+        tight, tight_ins = concise.tighten(summary, insights)
+        if tight != summary or len(tight_ins) != len(insights):
+            _step(state, "concise", time.perf_counter(), words_cut=len(summary.split()) - len(tight.split()),
+                  insights_cut=len(insights) - len(tight_ins))
+        insights = tight_ins
+        clear = readability.split_long(tight)
+        expanded: list[str] = []
+        if style == "simple":
+            clear, expanded = readability.explain_jargon(clear)
+        if not fmt:
+            # A long one-block answer laid out: headline line, then bullets (a breakdown) or one sentence per line.
+            clear = concise.layout(clear)
+        if clear != summary:
+            _step(state, "readability", time.perf_counter(), split=clear.count(".") - summary.count("."),
+                  jargon=expanded or None)
+            summary = clear
+            if state.get("emit") is not None:
+                _emit(state, "summary_replace", text=summary)
+    if fmt:
+        # Last, after every check that may cut sentences: the asked shape holds, and no extra insight lines
+        # under an answer asked to be '3 bullets' / 'one line'.
+        shaped = format_check.enforce(summary, fmt)
+        insights = []
+        if shaped != summary:
+            _step(state, "format_enforce", time.perf_counter())
+            summary = shaped
+            if state.get("emit") is not None:
+                _emit(state, "summary_replace", text=summary)
     # Sources of a data answer: built by code from what actually ran (never by the LLM).
     # The refresh time is the WFM gold snapshot's -- it says nothing about MDM tables.
     refreshed = answer_cache.current_version().split("|")[0] if state.get("agent") != "mdm" else ""

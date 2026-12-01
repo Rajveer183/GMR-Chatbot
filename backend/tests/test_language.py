@@ -62,7 +62,13 @@ def scripted(text: str, target: str, keep_names: bool = True) -> str:
     digit (figures, IDs, dates) and -- unless keep_names=False -- project names kept exactly."""
     def keep(w: str) -> bool:
         return any(c.isdigit() for c in w) or (keep_names and w.strip("?.,:;!").lower() in NAMES)
-    return " ".join(w if keep(w) else WORD[target] for w in text.split())
+    # A negation is translated as one (1 Dec: a translation that loses 'not' is rejected as a mistranslation).
+    neg = lambda w: w.strip("?.,:;!").lower() in ("not", "no", "never", "none", "without")
+    return " ".join(w if keep(w) else NEGATION.get(target, WORD[target]) if neg(w) else WORD[target]
+                    for w in text.split())
+
+
+NEGATION = {"hi": "नहीं", "mr": "नाही", "bn": "না", "gu": "નથી", "pa": "ਨਹੀਂ", "hinglish": "nahi"}
 
 
 def fake_translator(mutate: dict[str, str] | None = None, calls: list | None = None, rename_calls: int = 0):

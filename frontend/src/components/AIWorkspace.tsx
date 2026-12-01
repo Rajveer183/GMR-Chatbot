@@ -618,7 +618,12 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
   /** The answer as shown: its translation when one was chosen and is ready, else the original. */
   const displayed = (index: number, response: AIQueryResponse): { result: AIQueryResponse; note: "translating" | "failed" | null } => {
     const language = shownLanguage[index];
-    if (!language || language === "auto" || (response.answer_language ?? "en") === language) return { result: response, note: null };
+    if (!language || language === "auto" || (response.answer_language ?? "en") === language) {
+      // The answer's own translation could not be verified (a likely mistranslation is never shown): say so.
+      const own = (response as { translation?: { target: string; status: string } }).translation;
+      const failed = own?.status === "failed" && own.target !== (response.answer_language ?? "en");
+      return { result: response, note: failed ? "failed" : null };
+    }
     const t = translations[`${response.debug?.trace_id}:${language}`];
     if (t === "pending") return { result: response, note: "translating" };
     if (t === "failed" || !t) return { result: response, note: t === "failed" ? "failed" : null };
@@ -1373,7 +1378,9 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
                           <div className={`chat-translation-note ${shown.note}`} role="status" aria-live="polite">
                             {shown.note === "translating"
                               ? uiText(shownLanguage[index], "translating")
-                              : uiText(shownLanguage[index], "translationFailed")}
+                              : uiText(shownLanguage[index] ||
+                                  (msg.response as { translation?: { target: string } } | undefined)?.translation?.target,
+                                  "translationFailed")}
                           </div>
                         ) : null}
                         {shown ? (

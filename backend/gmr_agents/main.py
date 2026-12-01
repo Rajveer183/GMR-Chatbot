@@ -62,9 +62,11 @@ from shared.logging_config import append_jsonl, configure_logging, new_trace_id
 from shared.session_store import SessionStore
 from gmr_agents.ops import answer_cache, http_middleware, investigations, prewarm
 from gmr_agents.presentation import restyle
+from gmr_agents.presentation import reshape
 from gmr_agents.presentation import report
 from gmr_agents.presentation import feeder_compare
 from gmr_agents.resolvers import language, multi_question
+from gmr_agents.guards import content_safety
 from gmr_agents.llm_pipeline import run_agent
 from gmr_agents.catalog import business_rules
 from gmr_agents.catalog.catalog import MAX_CACHE_AGE_SECONDS, get_catalog
@@ -632,10 +634,22 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
     pref = language.normalize_preference(response_language)
     log.info("[%s] REQUEST session=%s question=%r language=%s", trace_id, session_id, question, pref)
 
+    # Guardrails first (guards/content_safety.py, code only): hidden commands stripped; SQL code, jailbreaks,
+    # prompt-extraction, hate, threats and explicit content refused before any cache, LLM or query; insults
+    # removed so the data question in the message still runs.
+    question = content_safety.sanitize(question)
+    safety = content_safety.check_input(question)
+    blocked = safety["action"] == "block"
+    if safety["action"] != "allow" or safety["sanitised"]:
+        log.warning("[%s] safety: %s %s %s", trace_id, safety["action"], safety["reason"] or "sanitised", safety["hits"])
+    neutral = safety["text"] if safety["action"] == "neutralise" else None
+
     # `asked` is what the user sent and sees; `question` is what runs. They differ only for a
     # translated follow-up chip: the verified question runs (router fast path, checked SQL),
     # answered in the language the chip was shown in.
     asked, run_pref = question, pref
+    if neutral:
+        question = neutral
     if canonical_question and canonical_question != question and business_rules.is_suggestion(canonical_question):
         question = canonical_question
         if pref == language.AUTO:
@@ -643,12 +657,12 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
         log.info("[%s] follow-up %r runs as the verified %r (%s)", trace_id, asked, question, run_pref)
 
     t0 = time.perf_counter()
-    switch_to = language.pure_switch(asked)
+    switch_to = None if blocked else language.pure_switch(asked)
     previous = _answer_by_trace(store, session_id) if switch_to else None
     # 'Make that a bar chart' / 'summarise what we found so far': the previous answer redrawn, or the
     # conversation recapped, by code (presentation/restyle.py) -- no LLM call, no query.
-    restyled, recapped = None, None
-    if previous is None:
+    restyled, recapped, restyle_kind = None, None, "chart_restyle"
+    if previous is None and not blocked:
         req = restyle.restyle_request(asked)
         last = _last_charted_answer(store, session_id) if req else None
         restyled = restyle.restyle(last["response"], *req) if last else None
@@ -656,9 +670,24 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
             restyle_context = dict(last.get("context") or {})
         elif restyle.is_recap(asked):
             recapped = restyle.recap((store.get_session(session_id) or {}).get("messages") or [])
-    cached = None if previous or restyled or recapped else answer_cache.get(question, prior_turns)
+        elif (shape := reshape.request(asked)) is not None:
+            # 'Explain in simple words.' / 'Yes or no.' / 'in 3 bullets': the previous answer re-written in that
+            # style / format (presentation/reshape.py) -- one LLM call, no query. Live 1 Dec both came back as
+            # "which topic?". A rewrite that fails its checks leaves the message to the pipeline, as before.
+            last = _answer_by_trace(store, session_id)
+            if last is not None:
+                lr = last["response"]
+                about = (lr.get("debug") or {}).get("reshape_question") or (lr.get("debug") or {}).get(
+                    "resolved_question") or lr.get("question") or ""
+                restyled = reshape.reshape(lr, str(about), shape)
+                if restyled is not None:
+                    restyle_context = dict(last.get("context") or {})
+                    restyle_kind = "reshape"
+    cached = None if blocked or previous or restyled or recapped else answer_cache.get(question, prior_turns)
     reported = None
-    if not (previous or restyled or recapped) and report.is_report(question):
+    if blocked:
+        pass
+    elif not (previous or restyled or recapped) and report.is_report(question):
         reported = _report_answer(question, trace_id, session_id, t0, emit)
         cached = None  # a report always reads today's figures
     elif not (previous or restyled or recapped):
@@ -669,11 +698,25 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
             reported = _feeder_compare_answer(question, compare_req, trace_id, session_id, t0, emit)
             if reported is not None:
                 cached = None
-    if restyled is not None or recapped is not None:
+    if blocked:
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        response = _build_response(question, {"summary": safety["reply"], "refused": True, "trace_id": trace_id,
+                                               "total_ms": ms})
+        context, state = {}, {}
+        target, detected = language.resolve(asked, run_pref, None, prior_turns)
+        append_jsonl("questions", {
+            "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
+            "trace_id": trace_id, "session_id": session_id, "question": question, "kind": "safety_block",
+            "safety": {"reason": safety["reason"], "hits": safety["hits"]},
+            "refused": True, "summary": safety["reply"][:500], "total_ms": ms, "llm_calls": 0, "tokens": 0,
+            "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": 0, "input_tokens": 0, "output_tokens": 0,
+                          "db_queries": 0, "estimated_cost_usd": 0.0, "termination": "SAFETY_BLOCKED"}})
+    elif restyled is not None or recapped is not None:
         ms = round((time.perf_counter() - t0) * 1000, 1)
         if restyled is not None:
-            response, context, kind = restyled, restyle_context, "chart_restyle"
-            response["debug"] = {**(response.get("debug") or {}), "chart_restyle": True, "total_ms": ms}
+            response, context, kind = restyled, restyle_context, restyle_kind
+            # The previous answer's trace_id stays (table paging / download re-run its query).
+            response["debug"] = {**(response.get("debug") or {}), kind: True, "total_ms": ms}
         else:
             response = _build_response(question, {**recapped, "agent": "memory", "trace_id": trace_id, "total_ms": ms})
             response["debug"]["recap"] = True
@@ -683,8 +726,9 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
         append_jsonl("questions", {
             "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
             "trace_id": trace_id, "session_id": session_id, "question": question, "kind": kind,
-            "refused": False, "summary": str(response.get("summary") or "")[:500], "total_ms": ms, "llm_calls": 0,
-            "tokens": 0, "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": 0, "input_tokens": 0,
+            "refused": False, "summary": str(response.get("summary") or "")[:500], "total_ms": ms,
+            "llm_calls": int(kind == "reshape"),
+            "tokens": 0, "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": int(kind == "reshape"), "input_tokens": 0,
                                        "output_tokens": 0, "db_queries": 0, "estimated_cost_usd": 0.0,
                                        "termination": kind.upper()}})
     elif previous is not None:
@@ -758,6 +802,9 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
         if asked != question:
             detected = language.resolve(asked, pref, None, prior_turns)[1]
     response["question"] = asked
+    # Answer-side guardrails (code): no system-prompt text, no unsafe wording, no assistant filler.
+    if fixed := content_safety.check_answer(response):
+        log.warning("[%s] safety: answer %s", trace_id, fixed)
     # Answers are written in the target language; anything that is not (a canned refusal, a cached
     # answer in another language) goes through the translation layer -- numbers never change.
     if previous is None:  # a language switch already went through the translation layer
@@ -785,6 +832,7 @@ def answer_message(question: str, session_id: str | None, *, emit=None, canonica
     one turn per question (resolvers/multi_question.py) and comes back as one combined answer; anything else
     is answer_question unchanged. Each part is stored in the session as its own turn, so a later part can use
     an earlier one as context ('... in Kashi? And by zone?') and the history shows every question."""
+    question = content_safety.sanitize(question)
     parts, extra = ([question], []) if canonical_question else multi_question.split(question)
     if len(parts) == 1:
         return answer_question(question, session_id, emit=emit, canonical_question=canonical_question, **kw)

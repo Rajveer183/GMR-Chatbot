@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 from shared import config, llm_gateway
 from gmr_agents.resolvers import language
-from gmr_agents.checks import grounding
+from gmr_agents.checks import concise, format_check, grounding, readability
 from gmr_agents.agents.common import _BUSY, _step
 from gmr_agents.agents.followups import _followup_options, _options_text, _pick_followups
 
@@ -35,6 +35,12 @@ def _explain(state: dict, triage: dict) -> dict:
     options = _followup_options(triage)
     if options:
         prompt += "\n\n" + _options_text(options)
+    fmt = format_check.asked(state.get("question") or "", str(triage.get("question") or ""))
+    if fmt:  # the user's own format ask ('in 3 bullets', 'briefly'): only then is the prompt changed
+        prompt += "\n\n" + format_check.prompt_line(fmt)
+    style = readability.tone(state.get("question") or "")
+    if style:  # 'in simple words', 'technical', 'formal': only then
+        prompt += "\n\n" + readability.prompt_line(style)
     res = llm_gateway.chat_json("explain", prompt, system=_EXPLAIN_SYSTEM, max_tokens=config.LLM_MAX_TOKENS_EXPLAIN)
     _step(state, "explain", t0, model=res.model if res else "none available")
     if res is None or not str(res.data.get("summary") or "").strip():
@@ -52,6 +58,18 @@ def _explain(state: dict, triage: dict) -> dict:
     _step(state, "grounding", time.perf_counter(), abstained=checked.abstained, confidence=checked.confidence,
           problems=checked.problems[:3] or None)
     insights = checked.insights[:3] + [f"Sources disagree: {c}" for c in checked.conflicts][:2]
-    return {"summary": checked.summary, "insights": insights,
+    summary = checked.summary
+    if writing == "en" and not checked.abstained:
+        summary, kept = concise.tighten(summary, insights[:len(insights) - len(checked.conflicts[:2])])
+        insights = kept + [f"Sources disagree: {c}" for c in checked.conflicts][:2]
+        summary = readability.split_long(summary)
+        if style == "simple":
+            summary = readability.explain_jargon(summary)[0]
+        if not fmt:
+            summary = concise.layout(summary)
+    if fmt and not checked.abstained:
+        summary = format_check.enforce(summary, fmt)
+        insights = [f"Sources disagree: {c}" for c in checked.conflicts][:2]  # conflicts are never dropped
+    return {"summary": summary, "insights": insights,
             "followups": _pick_followups(d.get("followups"), options), "refused": checked.abstained,
             "source": res.model}

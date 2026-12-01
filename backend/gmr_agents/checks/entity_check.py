@@ -405,6 +405,28 @@ _MAPPING_TABLES = ("mapping_audit_summary", "mapping_audit_feeder", "mapping_aud
                    "mapping_audit_evidence")
 # HES tables outside _TECHNICAL_TABLES whose 'last month' is set by their own month rules, not the calendar.
 _OWN_MONTH_HES_TABLES = ("dt_load_profile", *_MAPPING_TABLES)
+# Meter categories as users name them ('DTs or feeders').
+_CAT_OR = r"\b(?:dts?|dtrs?|transformers?|feeders?|consumers?|1ph|3ph|ht|single[- ]phase|three[- ]phase)\b"
+# Periods the query encoder does not read: 'latest week', 'past 10 days', 'weekly report', 'MTD'. Festival names
+# ('since Diwali') come from resolvers/festivals.py.
+_NAMED_PERIOD_EXTRA = re.compile(
+    r"\b(?:latest|recent|past|previous|current|this|last|next)\s+(?:\d{1,3}\s+|few\s+|couple of\s+)?"
+    r"(?:days?|weeks?|fortnights?|months?|quarters?|years?)\b|\b(?:daily|weekly|monthly)\s+(?:report|summary|review|digest|update)\b"
+    r"|\b(?:mtd|ytd|wtd)\b|\b(?:month|year|week)[- ]to[- ]date\b", re.I)
+def _near(iso: str, day, days: int) -> bool:
+    """True when the ISO date string is within `days` of `day`; an impossible date ('2026-02-30') is never near."""
+    import datetime as _dt
+    try:
+        return abs((_dt.date.fromisoformat(iso) - day).days) <= days
+    except ValueError:
+        return False
+
+
+# Change / trend wording: the question compares periods even when it names none.
+_CHANGE_WORDING = re.compile(
+    r"\b(?:increas\w*|decreas\w*|ris(?:e|es|ing)|rose|grow(?:s|n|ing|th)?|grew|declin\w*|drop(?:s|ped|ping)?"
+    r"|fall(?:s|ing)?|fell|evolv\w*|over time|trend\w*|chang(?:e|es|ed|ing)|getting (?:worse|better)"
+    r"|worsen\w*|improv\w*|deteriorat\w*|badh\w*|ghat\w*)\b", re.I)
 _MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august",
                                        "september", "october", "november", "december"), 1)}
 
@@ -883,7 +905,13 @@ def _technical_problems(question: str, sql_texts: list[str]) -> list[str]:
                                    r"\bsplit\b|\bbreak|\bdistribution\b|\brank|\bhighest\b|\blowest\b|\bmost\b|\bleast\b|"
                                    r"\bworst\b|\bbest\b|\bacross\b|\blist\b|\bshow\b|\bwhere\b|\bbetween\b"
                                    r"|,[^?]*\band\b|\b\w+ and \w+ meters\b|\b(?:zones|circles|divisions|projects)\b"
-                                   r"|\bi and ii\b", question, re.I):   # a listed set ('Agra, Kashi and Triveni') = a split
+                                   r"|\bi and ii\b"
+                                   # 'Are DTs or feeders worse on PF?' compares the two (1 Dec audit: 8 repairs
+                                   # merged them into one figure).
+                                   rf"|{_CAT_OR}[^?]{{0,25}}\bor\b[^?]{{0,25}}{_CAT_OR}"
+                                   r"|\b(?:worse|better|higher|lower|greater|fewer)\b[^?]*\bor\b"
+                                   r"|\bor\b[^?]*\b(?:worse|better|higher|lower|greater|fewer)\b",
+                                   question, re.I):   # a listed set ('Agra, Kashi and Triveni') = a split
             problems.append(f"the question asks for one figure, not a {broke[0].replace('_', ' ')}-wise breakdown: "
                             "remove that GROUP BY and give the whole scope (e.g. violators, assessed and the % overall)")
         # Athena has no Postgres casts. Live 6 Nov: ROUND(COUNT(DISTINCT meter_no)::numeric, 2) -> 'mismatched input'.
@@ -1857,8 +1885,26 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     technical = any(re.search(rf"\bhes_gold\.{t}\b", low) for t in _TECHNICAL_TABLES) \
         or bool(re.search(r"\bhes_silver\.(?:block_usage|daily_usage|power_outage|meter_events|billing)\b"
                           r"|\bhes_gold\.dim_meter(?:_replaced)?\b", low))
-    if not technical and not any(asked.get(k) for k in ("years", "months", "dates", "relative_period", "as_of")):
+    # 'since Diwali', 'latest week', 'weekly report' name a period the encoder misses (1 Dec audit: the repair
+    # dropped the Diwali date and answered all time).
+    from gmr_agents.resolvers import festivals
+    said = f"{question} {asked_words or ''}"
+    fest = list(dict.fromkeys((w.title(), d) for w, d in festivals.resolve(said)))   # question + asked: once each
+    named_extra = bool(_NAMED_PERIOD_EXTRA.search(said)) or bool(fest)
+    # The festival's own date (the model guessed Diwali 2025 = 20 Oct 2025 for 'since Diwali' in Nov 2026).
+    # A window around it ('Diwali week' = 5-11 Nov) is fine: only pins all far from every festival date fire.
+    pins = set(re.findall(r"'(\d{4}-\d{2}-\d{2})'", low))
+    if fest and pins and not any(_near(p, d, 10) for p in pins for _, d in fest):
+        problems.append("; ".join(f"{w} is {d.isoformat()}" for w, d in fest)
+                        + f" -- the SQL pins {', '.join(sorted(pins))} instead; use that date")
+    if not technical and not named_extra \
+            and not any(asked.get(k) for k in ("years", "months", "dates", "relative_period", "as_of")):
         dated = re.findall(r"(?:period_start|date|_at|_date|day|_month)\w*\s*(?:=|>=|<=|>|<|between)\s*(?:date\s*)?'(\d{4}-\d{2}-\d{2})'", low)
+        # A change question ('what is driving the increase in open tickets') compares periods: two or more pinned
+        # dates are the comparison, not a leak (30 Nov audit: Oct vs Nov FILTER columns were sent back, the repair
+        # either kept them or dropped the trend). One pinned date still fires.
+        if dated and len(set(dated)) >= 2 and _CHANGE_WORDING.search(f"{question} {asked_words or ''}"):
+            dated = []
         if dated:
             problems.append(f"the SQL filters on the date {dated[0]} but the question names no period -- "
                             "no date means all time; remove that date filter")

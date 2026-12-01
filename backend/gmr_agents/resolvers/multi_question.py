@@ -80,6 +80,18 @@ def split(message: str) -> tuple[list[str], list[str]]:
             found = _accept(parts)
     if not found:
         return [text], []
+    # An instruction about HOW to answer ('Answer in 3 bullets.', 'Explain in simple words.', 'Yes or no.') belongs
+    # to the question before it -- never its own question. 1 Dec live test: 'How many ... in Kashi? Answer in 3
+    # bullets.' was split and part 2 got 'Please let me know which data you would like'.
+    merged: list[str] = []
+    for p in found:
+        if merged and _instruction_only(p):
+            merged[-1] = f"{merged[-1].rstrip()} {p[:1].lower() + p[1:]}"
+        else:
+            merged.append(p)
+    if len(merged) < 2:
+        return [text], []
+    found = merged
     # A scenario and its consequences are ONE question: 'What if daily installations increase by 15%? When will
     # we finish the remaining meters?' was split (16 Nov) and the second part answered at today's pace.
     if _CONDITIONAL.search(found[0]) or any(_DEPENDENT.search(p) for p in found[1:]):
@@ -90,6 +102,14 @@ def split(message: str) -> tuple[list[str], list[str]]:
     if any(_CAUSAL_PART.search(p) for p in found[1:]):
         return [text], []
     return found[:MAX_PARTS], found[MAX_PARTS:]
+
+
+def _instruction_only(part: str) -> bool:
+    """A short format / tone instruction with nothing to look up ('Answer in 3 bullets.', 'Keep it brief.')."""
+    from gmr_agents.checks import format_check, readability  # lazy: keeps this resolver import-light
+    if _words(part) > 7:
+        return False
+    return bool(format_check.asked(part) or readability.tone(part))
 
 
 _CONDITIONAL = re.compile(r"^\s*(?:what\s+if|what\s+happens\s+if|if\b|suppose|supposing|assum\w*|in case|agar|maan lo)", re.I)
