@@ -1916,9 +1916,15 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
             problems.append(f"the question asks for a {unit} breakdown but the SQL does not GROUP BY {_PER[unit]} -- "
                             f"return one row per {_PER[unit]} (plus the Total row)")
 
+    # A range selects every stage inside it: 'SAT 1 to SAT 4' -> sat_stage BETWEEN 1 AND 4 (1 Dec audit: flagged
+    # SAT-1 and SAT-4 as never selected; the repair kept the same SQL).
+    sat_ranges = [(int(a), int(b)) for a, b in
+                  re.findall(r"\bsat_stage\s+between\s+(\d{1,2})\s+and\s+(\d{1,2})\b", low)]
     for stage in re.findall(r"\bsat[\s-]?(\d{1,2})\b", question.lower()):
         if comparing and _grouped_by(low, "sat_stage"):
             continue  # 'why is SAT-13 lower than other batches': every stage is a row
+        if any(a <= int(stage) <= b for a, b in sat_ranges):
+            continue
         if not re.search(rf"(sat_stage\s*(=|in)\s*\(?\s*[^)]*\b{stage}\b|'sat-{stage}'|sat_stage\s*>=?\s*\d)", low):
             problems.append(f"the question is about SAT-{stage} but the SQL never selects sat_stage {stage}")
 
@@ -2205,7 +2211,52 @@ def _fanout_problems(sql: str) -> list[str]:
                         "once per match, so the sums are multiplied. Aggregate EACH table on its own first (one "
                         "subquery per table, GROUP BY the same key), then join the per-key totals 1:1 -- or use "
                         "scalar subqueries / UNION ALL"]
+        # Two ROW-LEVEL subqueries over gold tables joined on a place and summed: every row of one side meets every
+        # row of the other. 1 Dec audit: 'SAT pending meters project-wise' FULL OUTER JOINed the MI-vs-SAT and Non-SAT
+        # snapshots row by row on project -> 307,407,050 installed not SAT and a negative not-yet-due.
+        problem = _rowlevel_subquery_fanout(tree, exp)
+        if problem:
+            return [problem]
     return []
+
+
+def _rowlevel_gold_table(sub) -> str | None:
+    """The gold table a subquery reads row by row (no GROUP BY, no aggregate, no DISTINCT), else None."""
+    from sqlglot import exp
+    inner = sub.this
+    if not isinstance(inner, exp.Select) or inner.args.get("group") or inner.args.get("distinct") \
+            or inner.args.get("joins") or any(a.parent_select is inner for a in inner.find_all(exp.AggFunc)):
+        return None
+    src = (inner.args.get("from") or inner.args.get("from_"))
+    src = src.this if src is not None else None
+    if isinstance(src, exp.Table) and re.match(r"gold_", src.name.lower()):
+        return src.name
+    return None
+
+
+def _rowlevel_subquery_fanout(tree, exp) -> str | None:
+    for sel in tree.find_all(exp.Select):
+        joins = list(sel.args.get("joins") or [])
+        if not joins:
+            continue
+        srcs = [sel.args.get("from") or sel.args.get("from_")] + joins
+        srcs = [s.this for s in srcs if s is not None]
+        rows = {(s.alias_or_name or "").lower(): t for s in srcs if isinstance(s, exp.Subquery)
+                for t in [_rowlevel_gold_table(s)] if t}
+        if len(rows) < 2:
+            continue
+        # a meter-level key joins 1:1 -- only place / category keys repeat rows
+        if any(re.search(r"\bmeter_(?:no|serial\w*)\b", j.sql().lower()) for j in joins):
+            continue
+        summed = {c.table.lower() for agg in sel.find_all(exp.Sum, exp.Count, exp.Avg) if agg.parent_select is sel
+                  for c in agg.find_all(exp.Column) if c.table}
+        if summed & set(rows):
+            names = ", ".join(sorted(set(rows.values())))
+            return (f"the SQL joins row-level subqueries of {names} and then sums them: every row of one side is "
+                    "repeated once per row of the other, so the sums are multiplied. Aggregate each table on its own "
+                    "first (GROUP BY the key inside each subquery) and join the per-key totals 1:1 -- or put both in "
+                    "one UNION ALL (one column per figure, 0 in the other leg) and SUM per key")
+    return None
 
 
 def _varanasi_problems(user: str, low: str) -> list[str]:

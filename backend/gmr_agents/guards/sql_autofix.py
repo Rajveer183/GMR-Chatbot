@@ -16,6 +16,10 @@ is left as it was: the check still flags it and the repair runs as before. No pr
   * ROLLUP total labelled 'Unmapped' (entity_check.check): CASE WHEN col IS NULL ... 'Unmapped' with no
     GROUPING(col) branch shows the grand total as an area and counts it twice. The branch
     WHEN GROUPING(col) = 1 THEN 'Total' goes first, in a SELECT list whose own ROLLUP groups by the bare col.
+  * Unfiltered 'not SAT' total (1 Dec): SUM(meter_count) AS installed_not_sat over the MI-vs-SAT snapshot with no
+    sat_stage filter is all installed meters. Gets FILTER (WHERE sat_stage IS NULL).
+  * Default month as one value (entity_check 'the default month must be one value'): MAX(month_date) ... GROUP BY
+    month_date gives one row per month. The grouped query moves into a derived table under the MAX.
 """
 
 from __future__ import annotations
@@ -247,12 +251,82 @@ def rollup_unmapped_total(sql: str) -> str:
     return sql
 
 
+# --------------------------------------------------------------------------- unfiltered 'not SAT' total
+
+_NOT_SAT_SUM_RE = re.compile(r"\bsum\s*\(\s*(?:(\w+)\.)?meter_count\s*\)\s+as\s+"
+                             r"(\w*(?:not_sat|non_sat|pending|without_sat)\w*)\b")
+
+
+def not_sat_unfiltered(sql: str) -> str:
+    """SUM(meter_count) AS installed_not_sat on public.gold_mi_sat_invoice_snapshot with no sat_stage filter is every
+    installed meter (incl. SAT-done), not the not-SAT ones. 1 Dec audit: 'How many meters are pending SAT?' answered
+    4,452,028 'installed not SAT' = all MI. The alias names the figure: FILTER (WHERE sat_stage IS NULL), plus
+    AND is_sat_eligible when the alias says eligible. Only when that SELECT reads the snapshot itself and has no
+    sat_stage condition of its own (WHERE or GROUP BY)."""
+    masked = _mask(sql)
+    if "gold_mi_sat_invoice_snapshot" not in masked:
+        return sql
+    depth = _depths(masked)
+    inserts = []
+    for m in _NOT_SAT_SUM_RE.finditer(masked):
+        level = depth[m.start()]
+        end = m.start()
+        while end < len(masked) and depth[end] >= level:
+            end += 1
+        frm = next(iter(_at_depth(r"\bfrom\s+(?:public\.)?\"?(\w+)", masked, depth, m.end(), end, level)), None)
+        if not frm or frm.group(1) != "gold_mi_sat_invoice_snapshot" or not _owning_select(masked, depth, m.start()):
+            continue
+        tail = masked[frm.end():end]
+        if re.search(r"\bjoin\b", tail) or re.search(r"\bsat_stage\b", tail):
+            continue  # joined rows, or the SELECT already scopes / groups by the stage
+        col = f"{m.group(1)}.sat_stage" if m.group(1) else "sat_stage"
+        elig = f" AND {m.group(1) + '.' if m.group(1) else ''}is_sat_eligible" if "eligible" in m.group(2) else ""
+        close = masked.index(")", m.start()) + 1
+        inserts.append((close, f" FILTER (WHERE {col} IS NULL{elig})"))
+    for pos, text in sorted(inserts, reverse=True):
+        sql = sql[:pos] + text + sql[pos:]
+    return sql
+
+
+# --------------------------------------------------------------------------- default month as one value per month
+
+_DEFAULT_MONTH_GROUPED_RE = re.compile(
+    r"\bselect\s+max\s*\(\s*month_date\s*\)(\s+as\s+\w+)?\s+(from\s+hes_gold\.dt_load_profile\b)")
+
+
+def default_month_one_value(sql: str) -> str:
+    """'SELECT MAX(month_date) FROM hes_gold.dt_load_profile WHERE ... GROUP BY month_date HAVING COUNT(DISTINCT
+    data_date) >= 10' returns one row PER qualifying month, not the default month (entity_check 'the default month
+    must be one value'; 8 kept repairs since 10 Nov -- the repair rewrote everything else and kept this CTE). The
+    grouped query becomes a derived table and the MAX is taken over it: exactly entity_check.TECHNICAL_DEFAULT_MONTH.
+    Only when the scope is that query and nothing else (WHERE / GROUP BY month_date / HAVING, no ORDER / LIMIT)."""
+    masked = _mask(sql)
+    depth = _depths(masked)
+    edits = []
+    for m in _DEFAULT_MONTH_GROUPED_RE.finditer(masked):
+        level = depth[m.start()]
+        end = m.end()
+        while end < len(masked) and depth[end] >= level:
+            end += 1
+        body = masked[m.start(2):end]
+        if not re.fullmatch(r"from\s+hes_gold\.dt_load_profile(?:\s+where\s.+?)?\s+group\s+by\s+month_date\s+having\s+"
+                            r"count\s*\(\s*distinct\s+data_date\s*\)\s*>=\s*10\s*", body, re.S) \
+                or re.search(r"\b(?:select|union|order|limit|join)\b", body):
+            continue
+        stop = m.start(2) + len(body.rstrip())
+        edits.append((m.start(2), stop, f"FROM (SELECT month_date {sql[m.start(2):stop]}) c"))
+    for lo, hi, text in sorted(edits, reverse=True):
+        sql = sql[:lo] + text + sql[hi:]
+    return sql
+
+
 def fix(question: str, sql: str, catalog=None) -> str:
     """The SQL with every mechanical fix applied (unchanged when none applies). Never raises."""
     if not sql:
         return sql
     for step in (lambda s: blank_area_ranking(question or "", s), lambda s: union_missing_columns(s, catalog),
-                 lambda s: lpf_ageing(question or "", s), rollup_unmapped_total):
+                 lambda s: lpf_ageing(question or "", s), rollup_unmapped_total, not_sat_unfiltered,
+                 default_month_one_value):
         try:
             sql = step(sql)
         except Exception:
