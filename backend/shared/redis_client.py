@@ -1,6 +1,6 @@
 """Redis connection manager -- the one place every other module reaches Redis
 through (shared/session_store.py, gmr_agents/answer_cache.py,
-gmr_agents/memory/episodic.py, gmr_agents/main.py's per-session rate limit).
+gmr_agents/main.py's per-session rate limit).
 
 Who controls it: application code. Connects once (a pooled client, built on
 first use) and reuses the pool for every call -- callers never construct their

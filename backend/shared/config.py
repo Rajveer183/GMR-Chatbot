@@ -304,10 +304,6 @@ REDIS_HISTORY_MAX_MESSAGES = _int("REDIS_HISTORY_MAX_MESSAGES")   # messages kep
 REDIS_RESPONSE_CACHE_TTL = _int("REDIS_RESPONSE_CACHE_TTL")       # answer_cache.py Redis-side expiry
 REDIS_RATE_LIMIT = _int("REDIS_RATE_LIMIT")                       # requests per REDIS_RATE_WINDOW per session
 REDIS_RATE_WINDOW = _int("REDIS_RATE_WINDOW")
-# Defined per spec; currently unused -- episodic-memory retrieval (the feature these would
-# cap) was intentionally left out of this round (see final report).
-REDIS_MAX_MEMORY_CONTEXT = _int("REDIS_MAX_MEMORY_CONTEXT")
-REDIS_MAX_RETRIEVED_MEMORIES = _int("REDIS_MAX_RETRIEVED_MEMORIES")
 
 if _MISSING:
     raise RuntimeError("Missing settings in backend/.env (no built-in defaults): " + ", ".join(_MISSING))
