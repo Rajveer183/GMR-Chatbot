@@ -4,22 +4,23 @@ Who controls it: LangGraph -- this file wires nodes and conditional edges, compi
 the graph with a checkpointer, and enforces the recursion limit; run_graph() is
 the entry point called by llm_pipeline.run_agent.
 
-Checkpointing
-    Development: InMemorySaver -- after every node LangGraph saves the state under
-    thread_id = the chat session id, so `graph.get_state(config)` shows exactly where
-    a question stopped (useful when debugging a refusal), and a later turn on the same
-    thread starts from a fresh per-question state (we pass all request fields).
-    Production: swap in a database-backed saver with the same interface (e.g.
-    langgraph-checkpoint-postgres' PostgresSaver on the existing RDS) -- one line
-    below; nodes and routing do not change. Conversation history itself is the
-    session store's job (short-term memory), not the checkpointer's.
+Checkpointing -- OFF (2 Dec 2026)
+    Nothing read the checkpoints back (no get_state / resume / interrupt), every question
+    starts from a fresh state, conversation history is the session store's job, and
+    "where did a question stop" is already in outputs/logs/questions.jsonl (trace, graph
+    status, errors, termination). The InMemorySaver only grew without bound (every node of
+    every question, never pruned) and serialized state after each node.
+    To turn it back on (e.g. for human-in-the-loop interrupts, crash resume or several
+    workers sharing a run): pass a saver to build_graph below -- InMemorySaver for local
+    debugging, or a database-backed saver (langgraph-checkpoint-postgres' PostgresSaver on
+    the existing RDS) with pruning. Nodes, routing and the None-reset reducers in state.py
+    already work with a checkpointer; nothing else changes.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from gmr_agents.agents.knowledge import agent as knowledge
@@ -62,7 +63,7 @@ def build_graph(checkpointer=None):
     return g.compile(checkpointer=checkpointer)
 
 
-CHECKPOINTER = InMemorySaver()          # production: a database-backed saver (see module docstring)
+CHECKPOINTER = None                     # off -- see "Checkpointing" in the module docstring
 GRAPH = build_graph(CHECKPOINTER)
 
 
