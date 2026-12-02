@@ -141,6 +141,28 @@ _WITHOUT_SAT_RE = re.compile(r"\b(without|pending|awaiting|no|not)\s+(a\s+)?sat\
 _AGEING_RE = re.compile(r"\b(age|ageing|aging|aged|old|older|band|bands|days?|since|how long|stuck|why)\b", re.I)
 # 'eligible pending SAT' / 'eligible meters pending SAT' / 'eligible non-SAT' -- not 'eligible SAT vs pending SAT'.
 _ELIGIBLE_PENDING_RE = re.compile(r"\beligible\s+(?:meters?\s+)?(?:pending|awaiting|non[- ]?sat|without\s+sat)\b", re.I)
+_SAT_TICKET_RE = re.compile(r"\b(tickets?|complaints?|escalat\w*|o&m|non[- ]?comm)\b", re.I)
+# The two tables the pending-SAT split reads (installed_not_sat; eligible_pending_sat = the Non-SAT Ageing card).
+SAT_SPLIT_TABLES = ("gold_mi_sat_invoice_snapshot", "gold_non_sat_ageing_snapshot")
+
+
+def pending_sat_count_question(question: str) -> bool:
+    """A plain 'without SAT' / 'pending SAT' count: no age bands, not about O&M tickets, not one meter. The
+    question side of the total-AND-split rule in check() (the SQL side adds its own exemptions there)."""
+    return bool(_WITHOUT_SAT_RE.search(question) and not _AGEING_RE.search(question)
+                and not _SAT_TICKET_RE.search(question) and not _SERIAL_RE.search(question))
+
+
+def required_tables(question: str) -> list[str]:
+    """Tables check() will ask for on this question whatever the SQL says, so the planner's FIRST prompt can hold
+    them (agents/sql_writer/planner._plan_prompt). R15, 2 Dec: with lean scope the router often named only the
+    Non-SAT Ageing table for a plain pending-SAT count; the split rule then demanded installed_not_sat from
+    gold_mi_sat_invoice_snapshot, which the planner had never been shown. 30 days of logs: first attempt OK 14/36
+    without that table in the schema vs 36/54 with it (split-rule repairs 19/36 vs 11/54).
+    'ELIGIBLE pending SAT' is the ageing card alone (exempt in check()), so it needs nothing extra."""
+    if pending_sat_count_question(question) and not _ELIGIBLE_PENDING_RE.search(question):
+        return list(SAT_SPLIT_TABLES)
+    return []
 _CONSUMER_RE = re.compile(r"\bconsumers?\b(?!\s*(number|no\b|id\b|name|account|code))", re.I)
 _TYPE_WISE_RE = re.compile(r"\btype[- ]?wise\b|\bby (meter )?types?\b|\btypes? wise\b|\beach type\b", re.I)
 _PLACE_LEVELS = {"circle", "division", "sub_division"}
@@ -1617,9 +1639,7 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     # (O&M ticket questions filter tickets by their meter's SAT status -- 'open tickets of SAT pending meters'.)
     # Eligible pending = the Non-SAT Ageing card's total (gold_non_sat_ageing_snapshot): live 27 Oct, Kashi 75,066
     # there vs 75,070 from the MI-vs-SAT snapshot's flags.
-    if (_WITHOUT_SAT_RE.search(question) and not _AGEING_RE.search(question)
-            and not re.search(r"\b(tickets?|complaints?|escalat\w*|o&m|non[- ]?comm)\b", question, re.I)
-            and not _SERIAL_RE.search(question)
+    if (pending_sat_count_question(question)
             # A ranking over places ('top 10 divisions by pending SAT') reads one per-row figure -- the total + split
             # tiles don't apply (11 Nov retest: refused twice; 'which division has the highest pending SAT' passed).
             and not (_RANKING_RE.search(question) and _grouped_by_place(low)

@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 from shared import config
 from gmr_agents.catalog import business_rules, schema_dictionary
+from gmr_agents.checks import entity_check as _entity_check
 from gmr_agents.retrieval import knowledge
 from gmr_agents.catalog.schema_brief import build as build_schema
 from gmr_agents.presentation import investigate as _investigate, stats as _stats
@@ -95,6 +96,9 @@ def _plan_prompt(triage: dict, catalog, previous: dict | None) -> tuple[str, lis
             names = list(dict.fromkeys(t.lower() for t in ex_tables))
     if not names:  # no topic/table chosen: the schema index suggests tables
         names = knowledge.tables_for(question, 3)
+    # Tables the entity check will demand for this wording whatever the SQL (only those in this catalog): sent up
+    # front, so the first attempt can satisfy the rule instead of a repair round (entity_check.required_tables).
+    names = list(names) + _entity_check.required_tables(question)
     wanted = []
     for name in names:
         if name in by_name and by_name[name] not in wanted:
