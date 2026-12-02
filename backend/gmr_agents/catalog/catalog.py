@@ -647,6 +647,13 @@ class AthenaCatalog:
             return self._load_cache(ignore_age=True) or []
         return self._tables
 
+    def cached_tables(self) -> list[TableMeta]:
+        """The tables already in memory, else the cache file whatever its age -- never a live refresh. For text
+        built from the catalog where a database call is not allowed (catalog/known_values.py: prompt values)."""
+        if self._tables is not None:
+            return self._tables
+        return self._load_cache(ignore_age=True) or []
+
     def get_table(self, table_name: str) -> TableMeta | None:
         return next((t for t in self.list_tables() if t.table_name == table_name), None)
 

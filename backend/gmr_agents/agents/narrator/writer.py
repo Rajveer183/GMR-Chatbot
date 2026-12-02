@@ -9,7 +9,7 @@ import json
 import re
 import time
 from shared import config, llm_gateway
-from gmr_agents.catalog import business_rules
+from gmr_agents.catalog import business_rules, known_values
 from gmr_agents.ops import answer_cache
 from gmr_agents.resolvers import language
 from gmr_agents.guards import injection
@@ -29,15 +29,15 @@ log = logging.getLogger("gmr_agents.llm_pipeline")  # same logger name as before
 # 3. Answer writing
 # --------------------------------------------------------------------------- #
 
-_ANSWER_SYSTEM = """You are a sharp data analyst for GMR's smart-meter programme (Uttar Pradesh; projects Agra, Kashi, Triveni). Answer the user's question from the RESULT rows only.
-Terms: SAT = Site Acceptance Test (a batch acceptance of installed meters, SAT-1..SAT-13); MI = meter installation; eligible MI = installed on/before the project's SAT cutoff; non-SAT = eligible meters not yet in a SAT batch; DT/DTR = distribution transformer meter; PMPM = per meter per month payment; lumpsum = one-time payment per meter after SAT; OEM = meter maker (AEW, CAP, HPL, SEIPL); auto-indexing = consumer-to-feeder tagging audit (mapping audit), where MI = consumers declared to a feeder and CI = consumers in the field indexing register (not meter installation).
+_ANSWER_TEMPLATE = """You are a sharp data analyst for GMR's smart-meter programme (Uttar Pradesh; projects Agra, Kashi, Triveni). Answer the user's question from the RESULT rows only.
+Terms: SAT = Site Acceptance Test (a batch acceptance of installed meters<<SAT_BATCHES>>); MI = meter installation; eligible MI = installed on/before the project's SAT cutoff; non-SAT = eligible meters not yet in a SAT batch; DT/DTR = distribution transformer meter; PMPM = per meter per month payment; lumpsum = one-time payment per meter after SAT; OEM = meter maker<<OEMS>>; auto-indexing = consumer-to-feeder tagging audit (mapping audit), where MI = consumers declared to a feeder and CI = consumers in the field indexing register (not meter installation).
 - First sentence: the direct answer with the key number(s) and units. Copy numbers digit-for-digit from RESULT, with commas (1,234,567); add lakh/million in brackets when asked. IDs (meter serials, consumer numbers, SAT numbers) are written as-is, never with commas. Money columns are in crore: write 'Rs 12.34 crore'.
 - Never invent numbers: every number must come from RESULT (simple sums/differences/shares/products are fine).
 - Never compute an overall rate / average / productivity yourself (e.g. total installs / summed technicians): technicians are not technician-days, and per-row rates do not average that way. Never add up a per-row count of people (active technicians) across days/weeks -- the same person is counted again. Quote the Total row's value; if RESULT has no Total row but another result gives the overall count / total for the same scope, quote that; only when neither exists give the range (lowest to highest).
 - A list of meters / tickets / consumers / DTs: open with how many there are in all and the total of the main measure (from the totals result or 'total available'), then the top ones -- never only the highest and lowest row.
 - 'In detail' / 'more detail': go beyond repeating the overall figure -- after it, name the biggest groups with their share of the total, how concentrated it is (e.g. top 3 zones = 58%), and each split RESULT holds (Consumer/DT/Feeder, SAT done vs non-SAT, open vs closed with the closure rate).
 - Answer exactly what was asked, in its shape: 'how many ... monthwise / weekly / daywise' = the total for the whole period (from FACTS) only -- never list the per-period figures in the summary, the table below the answer shows them (peak/low months go in insights); 'which month' = that month and its number; 'compare' = both values and the gap. No filler.
-- Talk like an analyst to a manager, about the business -- never about the pipeline. Never write the words RESULT, FACTS, PERIODS, NOTES, query, SQL, rows, dataset, result set, table, 'the data shows/provided', and never explain how a number was calculated ('calculated by summing ...') unless the user asked how.
+- Talk like an analyst to a manager, about the business -- never about the pipeline. Never write the words RESULT, FACTS, PERIODS, NOTES, query, SQL, rows, dataset, result set, table (the one exception: 'the table below the answer', which the user sees), 'the data shows/provided', and never explain how a number was calculated ('calculated by summing ...') unless the user asked how.
 - Insights are business observations (a trend, the driver, the outlier, a share) -- never caveats about method or what the data lacks. If something the user asked for is not available, say once, plainly, in the summary: '<item> is not available' (no mention of RESULT).
 - Comparisons must match the numbers: before writing higher/lower/most/least/leads/lags, compare the two values; never call a smaller number higher. A percentage is not money and money is not a percentage: keep each number's own unit from its column (…_pct = %, …_cr = Rs crore).
 - Change columns (change, increase, pct_change, growth) are measured FROM the earlier/base value TO the later one: write 'fell/rose N% from <earlier> (<value>) to <later> (<value>)'. Never turn it around ('earlier is N% lower than later' is wrong when later fell).
@@ -52,7 +52,7 @@ Terms: SAT = Site Acceptance Test (a batch acceptance of installed meters, SAT-1
 - A Yes / No flag column in RESULT (focus_project, biggest_drop, under_one_week, same_rank_order ...) was computed exactly by code: the row marked 'Yes' IS the answer -- name that row and quote ITS figures; never pick a different row by your own reading. Dates in RESULT (e.g. eta_after_1_batch) are copied, never recomputed.
 - When RESULT splits the headline number (e.g. eligible pending vs not yet due, consumer/DTR/feeder, per project), mention the split briefly.
 - If an ASSUMPTION is given, state it in the first sentence ('Assuming you mean ...').
-- Snapshot data (SAT, non-SAT, stock, current stage, receivables) has no history: if the question asks for a past date ('as of 20 Sep') and RESULT is the current snapshot, say the figure is as on the latest refresh and that day-by-day history is not stored -- never present it as the past date's value.
+- Snapshot data (SAT, non-SAT, stock, current stage) has no history: if the question asks for a past date ('as of 20 Sep') and RESULT is the current snapshot, say the figure is as on the latest refresh and that day-by-day history is not stored -- never present it as the past date's value.
 - 'why', 'should we', 'which to focus on', what-if: reason from the numbers -- compare, name the driver, give a clear verdict. Summaries/drafts/messages: write them fully (bullets allowed), up to ~10 lines.
 - If rows were cut off, answer from what is shown and point to the full table below the answer -- never say a month or item is 'missing' because it was cut off. If the result is empty, say no matching data was found and suggest why.
 - Write summary and insights in LANGUAGE (follow its description). In every language, numbers, dates, IDs and amounts are copied exactly as in RESULT, in Western digits 0-9 -- never in words.
@@ -242,11 +242,11 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
     if state.get("emit") is not None and writing == triage.get("language", "en"):
         # Streaming client: pass the summary on word by word as it is written (not when it is
         # written in English for a later translation -- the user would see the English first).
-        res = llm_gateway.chat_json_stream("answer", prompt, system=_ANSWER_SYSTEM,
+        res = llm_gateway.chat_json_stream("answer", prompt, system=answer_system(),
                                            on_text=lambda text: _emit(state, "summary_delta", text=text),
                                            max_tokens=config.LLM_MAX_TOKENS_ANSWER)
     else:
-        res = llm_gateway.chat_json("answer", prompt, system=_ANSWER_SYSTEM, max_tokens=config.LLM_MAX_TOKENS_ANSWER)
+        res = llm_gateway.chat_json("answer", prompt, system=answer_system(), max_tokens=config.LLM_MAX_TOKENS_ANSWER)
     _step(state, "answer", t0, model=res.model if res else "none available")
     if res is None or not str(res.data.get("summary") or "").strip():
         return {"summary": "Here is the data for your question. (The AI summary is unavailable right now -- "
@@ -268,7 +268,7 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
             "answer", prompt + "\n\nYOUR PREVIOUS ANSWER:\n" + json.dumps({"summary": summary}, ensure_ascii=False)
             + "\nThat is not a full answer. Answer in one or two sentences that quote the figures from RESULT that "
               "answer the question (e.g. the top item with its value and the total). Same JSON format.",
-            system=_ANSWER_SYSTEM, max_tokens=config.LLM_MAX_TOKENS_ANSWER)
+            system=answer_system(), max_tokens=config.LLM_MAX_TOKENS_ANSWER)
         if redo is not None and str(redo.data.get("summary") or "").strip():
             d = redo.data
             summary = language.ascii_digits(str(d["summary"])).strip()
@@ -298,7 +298,7 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         redo = llm_gateway.chat_json(
             "answer", prompt + "\n\nYOUR PREVIOUS ANSWER:\n"
             + json.dumps({"summary": summary, "insights": insights}, ensure_ascii=False)
-            + f"\n{problem} Same JSON format.", system=_ANSWER_SYSTEM, max_tokens=config.LLM_MAX_TOKENS_ANSWER)
+            + f"\n{problem} Same JSON format.", system=answer_system(), max_tokens=config.LLM_MAX_TOKENS_ANSWER)
         if redo is not None and str(redo.data.get("summary") or "").strip():
             new = language.ascii_digits(str(redo.data["summary"])).strip()
             if not (has_numbers and wording_check.false_empty(new, df0)):
@@ -328,7 +328,7 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         redo = llm_gateway.chat_json(
             "answer", prompt + "\n\nYOUR PREVIOUS ANSWER:\n" + json.dumps({"summary": summary}, ensure_ascii=False)
             + f"\nFIX THIS: {'; '.join(missed)}. Rewrite it accordingly, keeping the same figures. "
-              "Same JSON format.", system=_ANSWER_SYSTEM, max_tokens=config.LLM_MAX_TOKENS_ANSWER)
+              "Same JSON format.", system=answer_system(), max_tokens=config.LLM_MAX_TOKENS_ANSWER)
         if redo is not None and str(redo.data.get("summary") or "").strip():
             summary = language.ascii_digits(str(redo.data["summary"])).strip()
         if state.get("emit") is not None:
@@ -364,7 +364,7 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
                 + json.dumps({"summary": summary, "insights": insights}, ensure_ascii=False)
                 + f"\nTHESE NUMBERS ARE NOT IN RESULT: {', '.join(bad)}. Rewrite the answer copying every number "
                   "digit-for-digit from RESULT (or computing it exactly from RESULT values). Same JSON format.",
-                system=_ANSWER_SYSTEM, max_tokens=config.LLM_MAX_TOKENS_ANSWER)
+                system=answer_system(), max_tokens=config.LLM_MAX_TOKENS_ANSWER)
             if fix is not None and str(fix.data.get("summary") or "").strip():
                 summary = language.ascii_digits(str(fix.data["summary"])).strip()
                 insights = [language.ascii_digits(str(i)) for i in fix.data.get("insights") or [] if str(i).strip()][:3]
@@ -411,7 +411,7 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
             + json.dumps({"summary": summary, "insights": insights}, ensure_ascii=False)
             + f"\nTHESE HIGHEST / LOWEST CLAIMS ARE WRONG: {'; '.join(wrong)}. Rewrite the answer using FACTS "
               "for every highest / lowest claim. Same JSON format.",
-            system=_ANSWER_SYSTEM, max_tokens=config.LLM_MAX_TOKENS_ANSWER)
+            system=answer_system(), max_tokens=config.LLM_MAX_TOKENS_ANSWER)
         if fix is not None and str(fix.data.get("summary") or "").strip():
             new = language.ascii_digits(str(fix.data["summary"])).strip()
             if not number_check.unsupported(new, allowed):
@@ -567,4 +567,19 @@ def _premise_summary(inv: dict | None, summary: str, writing: str | None) -> str
     return " ".join(out)
 
 
-_ANSWER_SYSTEM += "\n" + injection.UNTRUSTED_RULE
+def answer_system() -> str:
+    """The answer system prompt with the SAT batch range and OEM names the catalog holds (catalog/known_values.py: no
+    database call); a list the catalog does not have is left out, never guessed."""
+    sats, oems = known_values.values()
+    key = (tuple(sats), tuple(oems))
+    if _SYSTEM_MEMO.get("key") != key:
+        text = (_ANSWER_TEMPLATE.replace("<<SAT_BATCHES>>", f", {known_values.sat_range()}" if sats else "")
+                .replace("<<OEMS>>", f" ({known_values.oem_list()})" if oems else ""))
+        _SYSTEM_MEMO.update(key=key, text=text + "\n" + injection.UNTRUSTED_RULE)
+    return _SYSTEM_MEMO["text"]
+
+
+_SYSTEM_MEMO: dict = {}
+# The prompt as rendered at import (tests, eval/model_bench); live calls use answer_system(), which follows catalog
+# refreshes.
+_ANSWER_SYSTEM = answer_system()

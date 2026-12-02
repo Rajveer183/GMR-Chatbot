@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import io
 import time
+from concurrent.futures import ThreadPoolExecutor
+
 import boto3
 
 import pandas as pd
@@ -25,6 +27,10 @@ _CLIENT_CONFIG = Config(connect_timeout=5, read_timeout=20, retries={"max_attemp
                         max_pool_connections=20)
 _athena = boto3.client("athena", region_name=AWS_REGION, config=_CLIENT_CONFIG)
 _s3 = boto3.client("s3", region_name=AWS_REGION, config=_CLIENT_CONFIG)
+_FAST_POLL_SECONDS = 0.2
+_FAST_POLL_WINDOW = 6.0
+# The result CSV (S3) and its column types (Athena) are two independent reads after a query succeeds.
+_FETCH_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="athena-fetch")
 
 
 def _execute(query: str, database: str | None, poll_seconds: float, max_seconds: float | None = None) -> str:
@@ -42,7 +48,11 @@ def _execute(query: str, database: str | None, poll_seconds: float, max_seconds:
 
     qid = _athena.start_query_execution(**kwargs)["QueryExecutionId"]
 
-    delay = 0.3
+    # Poll every _FAST_POLL_SECONDS for the first _FAST_POLL_WINDOW (where nearly every question's query
+    # finishes), then back off to poll_seconds. The old 0.3 -> 1.0 s back-off woke up ~0.6 s after the query
+    # had already finished (measured 2 Dec on 6 logged queries: poll loop ~2.65 s vs Athena's own 1.7-3.0 s);
+    # one status call is ~45 ms and free.
+    delay = _FAST_POLL_SECONDS
     started = time.monotonic()
     while True:
         status = _athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]["Status"]["State"]
@@ -58,7 +68,8 @@ def _execute(query: str, database: str | None, poll_seconds: float, max_seconds:
             raise RuntimeError(f"Athena query timed out after {int(max_seconds)}s and was cancelled: the query is too "
                                "heavy -- aggregate each table first and filter one month / one area")
         time.sleep(delay)
-        delay = min(delay * 1.5, poll_seconds)
+        if time.monotonic() - started > _FAST_POLL_WINDOW:
+            delay = min(max(delay, 0.3) * 1.5, poll_seconds)
 
     if status != "SUCCEEDED":
         reason = _athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]["Status"].get("StateChangeReason", "")
@@ -76,8 +87,10 @@ def run_query(query: str, database: str | None = None, poll_seconds: float = 1.0
     which conflicts with the pinned botocore version here.
     """
     qid = _execute(query, database, poll_seconds, max_seconds)
-    obj =_s3.get_object(Bucket=PROJECT_BUCKET, Key=f"{PREFIX_ATHENA}/{qid}.csv")
-    return pd.read_csv(io.BytesIO(obj["Body"].read()), dtype=_text_columns(qid) or None)
+    types = _FETCH_POOL.submit(_text_columns, qid)  # concurrent with the CSV download (~55 ms saved, measured)
+    obj = _s3.get_object(Bucket=PROJECT_BUCKET, Key=f"{PREFIX_ATHENA}/{qid}.csv")
+    body = obj["Body"].read()
+    return pd.read_csv(io.BytesIO(body), dtype=types.result() or None)
 
 
 def _text_columns(qid: str) -> dict[str, type]:

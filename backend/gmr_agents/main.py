@@ -974,7 +974,7 @@ def ai_query_stream(req: AIQueryRequest, request: Request) -> StreamingResponse:
     def work() -> None:
         _cancel_flag.event = cancel
         try:
-            with prewarm.live_question():
+            with prewarm.live_question(), llm_gateway.cancel_on(cancel):  # Stop also halts LLM failover / waits
                 response = answer_message(question, req.session_id, prior_questions=req.prior_questions,
                                            via_followup=bool(req.via_followup), emit=emit,
                                            response_language=req.response_language,

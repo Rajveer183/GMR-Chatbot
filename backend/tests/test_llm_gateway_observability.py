@@ -116,11 +116,34 @@ class _Stream:
         yield from self._lines
 
 
+class _Post:
+    """Stands in for the provider's pooled requests.Session (g._session)."""
+    def __init__(self, resp):
+        self._resp = resp
+
+    def post(self, *a, **k):
+        return self._resp
+
+
+def test_http_session_reused_then_rebuilt_after_idle(monkeypatch):
+    g._HTTP.clear()
+    clock = [1000.0]
+    monkeypatch.setattr(g.time, "monotonic", lambda: clock[0])
+    a = g._session("groq")
+    clock[0] += g._HTTP_IDLE_SECONDS - 1
+    assert g._session("groq") is a                                    # warm: same pool, no new TLS handshake
+    assert g._session("nvidia") is not a                              # one pool per provider
+    clock[0] += g._HTTP_IDLE_SECONDS + 1
+    assert g._session("groq") is not a                                # idle past the cutoff: fresh pool
+    assert a.cookies.get_policy().allowed_domains() == ()               # cookies never stored (shared across threads)
+    g._HTTP.clear()
+
+
 def test_stream_records_ttft(rows, monkeypatch):
     order = _models("ttft")[:1]
     chunks = ['{"summary": "Hel', 'lo 42"}']
     lines = [f"data: {json.dumps({'choices': [{'delta': {'content': c}}]})}" for c in chunks] + ["data: [DONE]"]
-    monkeypatch.setattr(g.requests, "post", lambda *a, **k: _Stream(lines, 0.05))
+    monkeypatch.setattr(g, "_session", lambda provider: _Post(_Stream(lines, 0.05)))
     seen = []
     res = g.chat_json_stream("answer", PROMPT, system="sys", on_text=seen.append, models=order)
     assert res is not None and "".join(seen) == "Hello 42"
@@ -170,7 +193,7 @@ def test_stream_bad_json_records_finish_reason(rows, monkeypatch):
     body = [{"choices": [{"delta": {"content": '{"summary": "cut'}}]},
             {"choices": [{"delta": {}, "finish_reason": "length"}]}]
     lines = [f"data: {json.dumps(b)}" for b in body] + ["data: [DONE]"]
-    monkeypatch.setattr(g.requests, "post", lambda *a, **k: _Stream(lines, 0.0))
+    monkeypatch.setattr(g, "_session", lambda provider: _Post(_Stream(lines, 0.0)))
     seen = []
     assert g.chat_json_stream("answer", PROMPT, system="sys", on_text=seen.append, models=order) is None
     rec = rows[0][1]

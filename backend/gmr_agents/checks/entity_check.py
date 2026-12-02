@@ -1448,6 +1448,34 @@ def _invented_figures(question: str, sql_texts: list[str]) -> list[str]:
             "will say the target is not available"]
 
 
+def unmapped_ranking_column(question: str, low: str, technical: bool) -> str | None:
+    """The place column of a non-technical place ranking whose SQL lists an 'Unmapped' bucket and never filters the
+    blank places out; None when that rule does not apply. Shared by check() and sql_autofix.unmapped_place_ranking so
+    the fix fires on exactly the rule's trigger. Outer query only: 'Now only the top zone, by circle' picks the zone
+    in a LIMIT 1 subquery and lists its circles."""
+    if "'unmapped'" not in low or technical or not _PLACE_RANK_RE.search(question):
+        return None
+    outer = low
+    while re.search(r"\([^()]*\)", outer):
+        outer = re.sub(r"\([^()]*\)", " x ", outer)
+    outer = outer[outer.rfind("select"):] if "select" in outer else outer
+    if not (re.search(r"\border\s+by\b", outer) and re.search(r"\blimit\s+\d{1,2}\b", outer)):
+        return None
+    col = next((c for c in ("sub_division", "division", "circle", "zone", "discom")
+                if re.search(rf"\bgroup\s+by\b[^;]*?\b{c}\b", low)), None)
+    if col and not re.search(rf"\b{col}\s*\)?\s*(?:is\s+not\s+null|<>\s*''|!=\s*'')|"
+                             rf"nullif\s*\(\s*(?:trim\s*\(\s*)?{col}\s*\)?\s*,\s*''\s*\)\s*is\s+not\s+null", low):
+        return col
+    return None
+
+
+def technical_sql(low: str) -> bool:
+    """check()'s 'technical' flag: the SQL reads a Technical-card / HES table (lower-cased SQL)."""
+    return any(re.search(rf"\bhes_gold\.{t}\b", low) for t in _TECHNICAL_TABLES) \
+        or bool(re.search(r"\bhes_silver\.(?:block_usage|daily_usage|power_outage|meter_events|billing)\b"
+                          r"|\bhes_gold\.dim_meter(?:_replaced)?\b", low))
+
+
 def check(question: str, sql_texts: list[str], columns: set[str] | None = None, asked: str | None = None) -> list[str]:
     """Problems found (empty = consistent). `columns` = the column names of the SQL's
     tables (None = unknown: every check runs). A check those tables cannot satisfy is
@@ -1466,9 +1494,7 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     # The Technical-card tables have their own place / category columns (zones for a project, role / category
     # instead of WFM's CONSUMER / DT / FEEDER and meter_type): the WFM category and meter-type checks don't apply
     # (live 6 Nov: 'top 10 consumers by excess load' was sent back for a CONSUMER filter load_violation lacks).
-    technical = any(re.search(rf"\bhes_gold\.{t}\b", low) for t in _TECHNICAL_TABLES) \
-        or bool(re.search(r"\bhes_silver\.(?:block_usage|daily_usage|power_outage|meter_events|billing)\b"
-                          r"|\bhes_gold\.dim_meter(?:_replaced)?\b", low))
+    technical = technical_sql(low)
     mapping = mapping or technical
 
     for label, table, column in (("project", _PROJECTS, "project"), ("OEM", _OEMS, "oem")):
@@ -1885,19 +1911,10 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
 
     # A place ranking that labels blank places 'Unmapped' ranks that bucket with the real places. 26 Nov: 'Which 5
     # divisions in Agra have the lowest SAT %' listed UNMAPPED (0%) first. (MDM tables have their own check.)
-    # Outer query only: 'Now only the top zone, by circle' picks the zone in a LIMIT 1 subquery and lists its circles.
-    outer = low
-    while re.search(r"\([^()]*\)", outer):
-        outer = re.sub(r"\([^()]*\)", " x ", outer)
-    outer = outer[outer.rfind("select"):] if "select" in outer else outer
-    if (not technical and _PLACE_RANK_RE.search(question) and "'unmapped'" in low
-            and re.search(r"\border\s+by\b", outer) and re.search(r"\blimit\s+\d{1,2}\b", outer)):
-        col = next((c for c in ("sub_division", "division", "circle", "zone", "discom")
-                    if re.search(rf"\bgroup\s+by\b[^;]*?\b{c}\b", low)), None)
-        if col and not re.search(rf"\b{col}\s*\)?\s*(?:is\s+not\s+null|<>\s*''|!=\s*'')|"
-                                 rf"nullif\s*\(\s*(?:trim\s*\(\s*)?{col}\s*\)?\s*,\s*''\s*\)\s*is\s+not\s+null", low):
-            problems.append(f"a {col.replace('_', ' ')} ranking ranks real places only: add WHERE NULLIF(TRIM({col}), '') "
-                            f"IS NOT NULL (an 'Unmapped' bucket is not a {col.replace('_', ' ')})")
+    col = unmapped_ranking_column(question, low, technical)
+    if col:
+        problems.append(f"a {col.replace('_', ' ')} ranking ranks real places only: add WHERE NULLIF(TRIM({col}), '') "
+                        f"IS NOT NULL (an 'Unmapped' bucket is not a {col.replace('_', ' ')})")
 
     # 'Revenue not realized ageing' is the SAT-done-PMPM-uncollected snapshot. Live 26 Oct: 'revenue not realized
     # ageing project wise' read the current-stage table (1,019,165 instead of 157,979).

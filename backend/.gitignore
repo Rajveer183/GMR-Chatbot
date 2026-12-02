@@ -17,6 +17,7 @@ gmr_agents/cache/
 
 # Eval run results (answers computed from live data)
 eval/question_bank/results/
+eval/benchmark/runs/
 
 # Local live-DB dumps
 mdm_wfm_live.json

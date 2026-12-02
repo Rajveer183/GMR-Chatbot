@@ -20,13 +20,19 @@ is left as it was: the check still flags it and the repair runs as before. No pr
     sat_stage filter is all installed meters. Gets FILTER (WHERE sat_stage IS NULL).
   * Default month as one value (entity_check 'the default month must be one value'): MAX(month_date) ... GROUP BY
     month_date gives one row per month. The grouped query moves into a derived table under the MAX.
+  * Latest month = MAX(data_date) on a Technical card (entity_check 'the default month is not MAX(data_date)'):
+    <col> = (SELECT MAX(<col>) FROM hes_gold.<card>) -> <col> = TECHNICAL_DEFAULT_MONTH (2 Dec, R10 audit).
+  * 'Unmapped' bucket in a non-technical place ranking (entity_check 'ranks real places only'): adds
+    NULLIF(TRIM(<place>), '') IS NOT NULL to the WHERE of the SELECT that groups by the place (2 Dec, R10 audit).
 """
 
 from __future__ import annotations
 
 import re
 
-from gmr_agents.checks.entity_check import _PF_CARD_WORDS_RE, _PF_THRESHOLD_RE, _TECHNICAL_TABLES, group_by_clauses
+from gmr_agents.checks.entity_check import (TECHNICAL_DEFAULT_MONTH, _PF_CARD_WORDS_RE, _PF_THRESHOLD_RE,
+                                            _TECHNICAL_TABLES, group_by_clauses, technical_sql,
+                                            unmapped_ranking_column)
 
 _RANKING_RE = re.compile(r"\b(?:which|top|most|highest|lowest|worst|best)\b", re.I)
 _PLACE_COLUMNS = ("sub_division", "division", "circle", "zone")
@@ -320,13 +326,111 @@ def default_month_one_value(sql: str) -> str:
     return sql
 
 
+# --------------------------------------------------------------------------- latest month = MAX(data_date)
+
+_MAX_PIN_RE = re.compile(
+    r"(?<![\w.])((?:\w+\.)?(data_date|month_date))\s*=\s*"
+    r"(\(\s*select\s+max\s*\(\s*(data_date|month_date)\s*\)(?:\s+as\s+\w+)?\s+from\s+hes_gold\.(\w+)\s*\))")
+
+
+def technical_latest_month(sql: str, catalog=None) -> str:
+    """entity_check 'the default month is not MAX(data_date) (August 2026 holds only 2-3 days): use
+    TECHNICAL_DEFAULT_MONTH' on its plainest form -- <col> = (SELECT MAX(<col>) FROM hes_gold.<card>) in a SELECT that
+    reads that card itself. The subquery becomes TECHNICAL_DEFAULT_MONTH, exactly the edit the repair hint asks for
+    (19 repair rounds since 2 Nov; 30 Nov 'Which feeders need immediate attention'). Only where <col> is the card's
+    month column -- the one every verified example pins: month_date when the table has one (its data_date is a day),
+    else data_date; daily / trend tables are left to the repair, as is any other form (WHERE inside the subquery,
+    CTE, comparison other than =)."""
+    if not _MAX_PIN_RE.search(sql.lower()):
+        return sql
+    masked = _mask(sql)
+    depth = _depths(masked)
+    edits = []
+    for m in _MAX_PIN_RE.finditer(masked):
+        col, table = m.group(2), m.group(5)
+        if m.group(4) != col or table not in _TECHNICAL_TABLES or "daily" in table or "trend" in table:
+            continue
+        tb = catalog.get_table(table) if catalog is not None else None
+        if tb is None:
+            continue
+        cols = {c.column_name.lower() for c in tb.columns}
+        if col not in cols or col != ("month_date" if "month_date" in cols else "data_date"):
+            continue
+        sel = _owning_select(masked, depth, m.start())
+        if not sel:
+            continue
+        level = depth[m.start()]
+        frm = next(iter(_at_depth(r"\bfrom\s+hes_gold\.(\w+)\b", masked, depth, sel.end(), m.start(), level)), None)
+        if not frm or frm.group(1) != table or re.search(r"\bjoin\b", masked[frm.end():m.start()]):
+            continue  # the outer SELECT reads another table (or a join): whose month this is, is a guess
+        edits.append((m.start(3), m.end(3), TECHNICAL_DEFAULT_MONTH))
+    for lo, hi, text in sorted(edits, reverse=True):
+        sql = sql[:lo] + text + sql[hi:]
+    return sql
+
+
+# --------------------------------------------------------------------------- 'Unmapped' bucket in place rankings
+
+def unmapped_place_ranking(question: str, sql: str) -> str:
+    """entity_check 'a <place> ranking ranks real places only: add WHERE NULLIF(TRIM(<place>), '') IS NOT NULL'
+    (non-technical tables; same trigger via entity_check.unmapped_ranking_column). 26 Nov - 2 Dec: 3 repair rounds,
+    e.g. 'Which circles are in the top 10 percentile for open complaints?' ranked the Unmapped bucket, and its second
+    repair put it back. The predicate goes into the WHERE of the one SELECT that groups and labels the place.
+    Left to the repair: ROLLUP / CUBE / GROUPING SETS (filtering would change what the Total row means), more than
+    one GROUP BY, an unqualified place column over a JOIN, or no CASE label / GROUP BY reference to the column."""
+    low = sql.lower()
+    if "'unmapped'" not in low:
+        return sql
+    col = unmapped_ranking_column(question, low, technical_sql(low))
+    if not col:
+        return sql
+    masked = _mask(sql)
+    if re.search(r"\brollup\b|\bcube\b|\bgrouping\s+sets\b", masked):
+        return sql
+    depth = _depths(masked)
+    groups = list(re.finditer(r"\bgroup\s+by\b", masked))
+    if len(groups) != 1:
+        return sql
+    g = groups[0]
+    level = depth[g.start()]
+    sel = _owning_select(masked, depth, g.start())
+    if not sel:
+        return sql
+    ref_text = None
+    for m in _UNMAPPED_CASE_RE.finditer(low):
+        if m.group(2) == col and m.start() > sel.end() and m.start() < g.start() and depth[m.start()] == level \
+                and _owning_select(masked, depth, m.start()) and _owning_select(masked, depth, m.start()).start() == sel.start():
+            ref_text = sql[m.start(1):m.end(1)]
+            break
+    if ref_text is None:
+        end = g.end()
+        while end < len(masked) and depth[end] >= level:
+            end += 1
+        stop = _GROUP_END_RE.search(masked, g.end())
+        clause_end = min(stop.start() if stop and depth[stop.start()] == level else end, end)
+        ref = re.search(rf"(?<![\w.])((?:\w+\.)?{col})\b", masked[g.end():clause_end])
+        if not ref:
+            return sql
+        ref_text = sql[g.end() + ref.start(1):g.end() + ref.end(1)]
+    if "." not in ref_text and _at_depth(r"\bjoin\b", masked, depth, sel.end(), g.start(), level):
+        return sql
+    pred = f"NULLIF(TRIM({ref_text}), '') IS NOT NULL"
+    wheres = _at_depth(r"\bwhere\b", masked, depth, sel.end(), g.start(), level)
+    if wheres:
+        w = wheres[-1]
+        cond = sql[w.end():g.start()].strip()
+        return f"{sql[:w.end()]} ({cond}) AND {pred} {sql[g.start():]}"
+    return f"{sql[:g.start()].rstrip()} WHERE {pred} {sql[g.start():]}"
+
+
 def fix(question: str, sql: str, catalog=None) -> str:
     """The SQL with every mechanical fix applied (unchanged when none applies). Never raises."""
     if not sql:
         return sql
     for step in (lambda s: blank_area_ranking(question or "", s), lambda s: union_missing_columns(s, catalog),
                  lambda s: lpf_ageing(question or "", s), rollup_unmapped_total, not_sat_unfiltered,
-                 default_month_one_value):
+                 default_month_one_value, lambda s: technical_latest_month(s, catalog),
+                 lambda s: unmapped_place_ranking(question or "", s)):
         try:
             sql = step(sql)
         except Exception:

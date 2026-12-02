@@ -246,6 +246,26 @@ def question_scope(trace_id: str, budget_seconds: float):
         _SCOPE.reset(token)
 
 
+# The Stop button's flag for the current question (set by the streaming endpoint). Checked before every
+# attempt and during the all-models-cooling wait, so a stopped question sends no further LLM request; a
+# request already in flight finishes (its reply is simply not used).
+_CANCEL: ContextVar[threading.Event | None] = ContextVar("llm_cancel", default=None)
+
+
+@contextmanager
+def cancel_on(event: threading.Event | None):
+    token = _CANCEL.set(event)
+    try:
+        yield
+    finally:
+        _CANCEL.reset(token)
+
+
+def cancelled() -> bool:
+    event = _CANCEL.get()
+    return event is not None and event.is_set()
+
+
 def limit_hit() -> str | None:
     """The cost / usage cap that stopped a call in the current question, if any."""
     scope = _SCOPE.get()
@@ -510,11 +530,48 @@ def _payload(provider: str, model: str, system: str, prompt: str, max_tokens: in
     return payload
 
 
+# Kept-alive HTTPS connections, one pool per provider. A bare requests.post opened a new TCP + TLS
+# connection for every attempt: measured 2 Dec from this machine, fresh vs reused median 398 -> 122 ms
+# (Gemini), 540 -> 266 ms (Groq), 314 -> 35 ms (NVIDIA) -- ~275 ms per attempt, ~3.7 attempts per
+# question. The request bytes are unchanged. A pool idle longer than _HTTP_IDLE_SECONDS is dropped
+# and rebuilt, so a socket the provider (or the VPN's NAT) may have closed is never reused -- a
+# stale socket would surface as a ConnectionError, which _try_model treats as a timeout + cooldown.
+_HTTP_IDLE_SECONDS = 40.0
+_HTTP_POOL_SIZE = 16          # concurrent questions x parallel stages per provider host
+_HTTP: dict[str, tuple[requests.Session, float]] = {}
+_HTTP_LOCK = threading.Lock()
+
+
+def _new_session() -> requests.Session:
+    from http.cookiejar import DefaultCookiePolicy
+
+    s = requests.Session()
+    s.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))  # stateless: threads share only the pool
+    adapter = requests.adapters.HTTPAdapter(pool_connections=1, pool_maxsize=_HTTP_POOL_SIZE)
+    s.mount("https://", adapter)
+    s.mount("http://", adapter)
+    return s
+
+
+def _session(provider: str) -> requests.Session:
+    """The provider's pooled session; rebuilt after an idle gap (see _HTTP_IDLE_SECONDS)."""
+    now = time.monotonic()
+    with _HTTP_LOCK:
+        held = _HTTP.get(provider)
+        if held is None or now - held[1] > _HTTP_IDLE_SECONDS:
+            if held is not None:
+                old = held[0]
+                threading.Thread(target=old.close, daemon=True).start()  # in-flight calls keep their sockets
+            held = (_new_session(), now)
+        _HTTP[provider] = (held[0], now)
+        return held[0]
+
+
 def _send(provider: str, model: str, payload: dict, timeout: float) -> tuple[dict, Any]:
     base, key = config.PROVIDERS[provider]
-    resp = requests.post(f"{base}/chat/completions",
-                         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                         json=payload, timeout=timeout)
+    resp = _session(provider).post(f"{base}/chat/completions",
+                                   headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                                   json=payload, timeout=timeout)
     if provider == "groq":
         _update_from_headers(_key(provider, model), resp.headers)
     return resp.status_code, resp
@@ -538,7 +595,7 @@ def estimate_cost(provider: str, model: str, prompt_tokens: int, completion_toke
 def _record(task: str, provider: str, model: str, status: str, ms: float, *, prompt_tokens=None,
             completion_tokens=None, error: str | None = None, cached_tokens: int | None = None,
             reply: str | None = None, finish: str | None = None, usage: dict | None = None,
-            json_fix: str | None = None) -> None:
+            json_fix: str | None = None, retry_after: float | None = None) -> None:
     scope = _SCOPE.get()
     rec = {
         "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "trace_id": scope.trace_id if scope else None,
@@ -560,6 +617,8 @@ def _record(task: str, provider: str, model: str, status: str, ms: float, *, pro
         rec["json_fix"] = json_fix  # an accepted reply that was not strict JSON (how it was read)
     if error:
         rec["error"] = error[:300]
+    if retry_after is not None:
+        rec["retry_after"] = round(retry_after, 1)  # the provider's Retry-After on a 5xx (seconds)
     if reply is not None:
         # An unparseable reply in full (30 Nov: the first 200 characters hid the cause of 82% of the bad_json
         # tokens) with why it stopped and the provider's usage (reasoning tokens) -- llm_calls.jsonl only.
@@ -592,9 +651,7 @@ def _try_model(task: str, provider: str, model: str, system: str, prompt: str, m
         status, resp = _send(provider, model, payload, timeout)
     except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
         ms = (time.perf_counter() - t0) * 1000
-        _timed_out(_key(provider, model), st)
-        _record(task, provider, model, "timeout", ms, error=str(exc))
-        raise _Skip("timeout")
+        raise _Skip(_transport_failure(task, provider, model, st, exc, ms, timeout))
     ms = (time.perf_counter() - t0) * 1000
 
     if status == 200:
@@ -604,7 +661,8 @@ def _try_model(task: str, provider: str, model: str, system: str, prompt: str, m
         content = (choices[0].get("message") or {}).get("content") if choices else None
         data = extract_json(content, _REQUIRED_FIELDS.get(task))
         if not isinstance(data, dict):
-            _record(task, provider, model, "bad_json", ms, prompt_tokens=usage.get("prompt_tokens"),
+            _record(task, provider, model, "empty_reply" if not (content or "").strip() else "bad_json", ms,
+                    prompt_tokens=usage.get("prompt_tokens"),
                     completion_tokens=usage.get("completion_tokens"), error=(content or "")[:200],
                     reply=content or "", finish=choices[0].get("finish_reason") if choices else None, usage=usage)
             raise _Skip("unparseable reply")
@@ -624,6 +682,35 @@ def _mark_sent(t_admit: float) -> float:
         att["started_at"] = _wall_ms(time.time())
         att["queued_ms"] = round((t0 - t_admit) * 1000, 1)
     return t0
+
+
+def _provider_timeout(provider: str) -> float:
+    """The configured per-call timeout for a provider (before the question deadline caps it)."""
+    if provider == "groq":
+        return config.GROQ_CALL_TIMEOUT
+    return config.NVIDIA_TIMEOUT_SECONDS if provider == "nvidia" else config.EXTRA_PROVIDER_TIMEOUT
+
+
+def _transport_failure(task: str, provider: str, model: str, st: _ModelState, exc: Exception, ms: float,
+                       timeout: float) -> str:
+    """No HTTP reply came back: record it under the stage that failed and return the status.
+      connect_timeout / connect_error  the request never reached the provider (TCP / TLS / DNS / reset)
+      timeout                          sent, no reply within the provider's full timeout
+      deadline_timeout                 sent, but the question's remaining time had cut the timeout short
+                                       (2 Dec audit: 25 such, e.g. 'read timeout=6.77' on a 12 s model)
+    The first three rest the model exactly as before. A deadline-capped timeout says nothing about the
+    model -- it was not given its normal time -- so it no longer cools it down or counts toward the
+    30-minute repeated-timeout park."""
+    if isinstance(exc, requests.exceptions.ConnectTimeout):  # (a ConnectionError and a Timeout)
+        status = "connect_timeout"
+    elif isinstance(exc, requests.exceptions.Timeout):
+        status = "deadline_timeout" if timeout < _provider_timeout(provider) - 0.05 else "timeout"
+    else:
+        status = "connect_error"
+    if status != "deadline_timeout":
+        _timed_out(_key(provider, model), st)
+    _record(task, provider, model, status, ms, error=str(exc))
+    return status
 
 
 def _timed_out(model: str, st: _ModelState) -> None:
@@ -692,9 +779,22 @@ def _fail_status(task, provider, model, st, status, resp, ms, system, prompt, ma
             log.warning("LLM %s rejects %s -- not sent to %s again", model, rejected, provider)
             _record(task, provider, model, "unsupported_param", ms, error=text)
             raise _Skip(f"unsupported decoding parameter {rejected}")
+    retry_after = None
     if status >= 500:
-        st.cooldown_until = time.monotonic() + config.LLM_FAILURE_COOLDOWN
-    _record(task, provider, model, f"http_{status}", ms, error=text)
+        # A provider's Retry-After on a 5xx is honoured (never shorter than our own rest, capped like a 429).
+        # Gemini's "high demand" 503s carry none today, so this is normally the fixed LLM_FAILURE_COOLDOWN.
+        retry_after = _parse_duration(resp.headers.get("retry-after"))
+        rest = (min(max(retry_after, config.LLM_FAILURE_COOLDOWN), config.LLM_MAX_RATE_LIMIT_COOLDOWN)
+                if retry_after else config.LLM_FAILURE_COOLDOWN)
+        st.cooldown_until = time.monotonic() + rest
+    _record(task, provider, model, f"http_{status}", ms, error=text, retry_after=retry_after)
+    if status in (401, 403):
+        # Key rejected / not permitted for this model: permanent until the configuration changes, so it is not
+        # re-sent on every call (it used to be retried by every question). In memory only -- a restart after
+        # fixing the key clears it at once.
+        st.cooldown_until = time.monotonic() + config.LLM_MAX_DAILY_LIMIT_COOLDOWN
+        log.warning("LLM %s: HTTP %s (auth / permission) -- not used for %.0f min", key, status,
+                    config.LLM_MAX_DAILY_LIMIT_COOLDOWN / 60)
     if status in (404, 410):
         # Model retired / unknown to the provider ("reached its end of life"): it will not come
         # back within minutes -- measured 51 wasted attempts in one hour before this.
@@ -706,6 +806,8 @@ def _admit(provider: str, model: str, system: str, prompt: str, max_tokens: int)
     """Can this model take the request now? Returns (state, timeout, max_tokens) or raises _Skip."""
     now = time.monotonic()
     st = _state(_key(provider, model))
+    if cancelled():
+        raise _Skip("stopped by the user", kind="cancelled")
     left = remaining_seconds()
     if left is not None and left < _MIN_CALL_SECONDS:
         raise _Skip("question time budget spent", kind="budget")
@@ -746,11 +848,8 @@ def _admit(provider: str, model: str, system: str, prompt: str, max_tokens: int)
                 time.sleep(max(0.0, wait) + 0.1)
             else:
                 raise _Skip(f"bucket has ~{avail} of ~{need} tokens (refills in {wait:.1f}s)", kind="token_bucket")
-        timeout = config.GROQ_CALL_TIMEOUT
-    elif provider != "nvidia":
-        timeout = config.EXTRA_PROVIDER_TIMEOUT
-    else:
-        timeout = config.NVIDIA_TIMEOUT_SECONDS
+    timeout = _provider_timeout(provider)
+    if provider == "nvidia":
         # No per-minute bucket here; with thinking on, reasoning tokens count
         # against max_tokens -- a tight cap cut the JSON off mid-reply (measured).
         max_tokens = max(max_tokens, config.NVIDIA_MIN_MAX_TOKENS)
@@ -788,6 +887,9 @@ def _wait_for_model(task: str, order: list[tuple[str, str]]) -> bool:
     if left is not None and left - wait < _MIN_CALL_SECONDS + 2:
         return False
     log.info("LLM %s: every model cooling -- waiting %.1fs for the first to free up", task, wait)
+    stop = _CANCEL.get()
+    if stop is not None:
+        return not stop.wait(wait + 0.2)  # Stop pressed during the wait: give up at once
     time.sleep(wait + 0.2)
     return True
 
@@ -813,6 +915,9 @@ def chat_json(task: str, prompt: str, *, system: str, models: list[tuple[str, st
                 return _try_model(task, provider, model, system, prompt, max_tokens, temp, effort, top_p, top_k)
             except _Skip as exc:
                 why = exc
+                if exc.kind == "cancelled":
+                    log.info("LLM %s: question stopped by the user -- no further model tried", task)
+                    return None
                 skipped.append(f"{model}: {exc}")
                 continue
             except Exception as exc:  # never let one model's bug kill the question
@@ -897,8 +1002,8 @@ def _try_model_stream(task, provider, model, system, prompt, max_tokens, tempera
     usage: dict = {}
     finish = None
     try:
-        with requests.post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                           json=payload, timeout=timeout, stream=True) as resp:
+        with _session(provider).post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                                     json=payload, timeout=timeout, stream=True) as resp:
             if provider == "groq":
                 _update_from_headers(_key(provider, model), resp.headers)
             if resp.status_code != 200:
@@ -927,15 +1032,15 @@ def _try_model_stream(task, provider, model, system, prompt, max_tokens, tempera
                         sent_any = sent_any or stream.pos != before
     except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
         ms = (time.perf_counter() - t0) * 1000
-        _timed_out(_key(provider, model), st)
-        _record(task, provider, model, "timeout", ms, error=str(exc))
+        status = _transport_failure(task, provider, model, st, exc, ms, timeout)
         if sent_any:
-            raise _StreamBroken("timeout after text was sent")
-        raise _Skip("timeout")
+            raise _StreamBroken(f"{status} after text was sent")
+        raise _Skip(status)
     ms = (time.perf_counter() - t0) * 1000
     data = extract_json(stream.buf, _REQUIRED_FIELDS.get(task))
     if not isinstance(data, dict):
-        _record(task, provider, model, "bad_json", ms, prompt_tokens=usage.get("prompt_tokens"),
+        _record(task, provider, model, "empty_reply" if not stream.buf.strip() else "bad_json", ms,
+                prompt_tokens=usage.get("prompt_tokens"),
                 completion_tokens=usage.get("completion_tokens"), error=stream.buf[:200], reply=stream.buf,
                 finish=finish, usage=usage)
         if sent_any:
@@ -971,6 +1076,9 @@ def chat_json_stream(task: str, prompt: str, *, system: str, on_text, models: li
                 return _try_model_stream(task, provider, model, system, prompt, max_tokens, temp, effort, on_text, top_p, top_k)
             except _Skip as exc:
                 why = exc
+                if exc.kind == "cancelled":
+                    log.info("LLM %s: question stopped by the user -- no further model tried", task)
+                    return None
                 skipped.append(f"{model}: {exc}")
             except _StreamBroken as exc:
                 why = exc

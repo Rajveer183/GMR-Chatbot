@@ -251,6 +251,12 @@ def _error_kind(status: str) -> str:
     s = status.lower()
     if s.startswith("ok"):
         return "ok"
+    if s.startswith("connect_"):          # connect_timeout / connect_error: never reached the provider
+        return "connection"
+    if s == "deadline_timeout":           # cut short by the question's remaining time, not the model
+        return "deadline"
+    if s == "empty_reply":
+        return "empty"
     if "timeout" in s:
         return "timeout"
     if "rate" in s or "429" in s:

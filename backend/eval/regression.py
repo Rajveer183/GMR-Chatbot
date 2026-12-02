@@ -10,8 +10,9 @@ Stages (each one prints PASS / FAIL; the exit code is non-zero if any failed):
                        database stubbed; every prompt sent to the LLM and every final answer is hashed. IDENTICAL
                        = same prompts (so the same tokens) and the same answers as the baseline.
                        Record the baseline from the code BEFORE a change (git stash; --record; git stash pop).
-  3. --db only         eval/question_bank/verify_examples.py (every verified SQL still runs) and
-                       eval/question_bank/parity_audit.py (logged live SQL vs verified SQL, read-only; a report to read, not pass/fail).
+  3. --db only         eval/question_bank/verify_examples.py (every verified SQL still runs),
+                       eval/question_bank/parity_audit.py (logged live SQL vs verified SQL, read-only; a report to read, not pass/fail)
+                       and eval/benchmark/bench.py logs (accuracy per dimension and category, regressions; a report).
 
 The replay can drift with no code change when the data skeleton or catalog cache refreshes between runs
 (see the replay docstring); on a replay diff, re-record the baseline on the old code right away and rerun
@@ -62,6 +63,9 @@ def main() -> int:
         results["verified SQL runs"] = stage("verified SQL runs", [py, os.path.join(QB, "verify_examples.py")])
         # A report, not a pass/fail: logged answers older than an example's last edit show up as DIFF too.
         stage("parity audit (report)", [py, os.path.join(QB, "parity_audit.py")])
+        # R12 accuracy benchmark over the last 7 days of logged answers: per-dimension rates + regressions vs the
+        # previous run (eval/benchmark/README.md). A report, not pass/fail; 0 LLM calls.
+        stage("accuracy benchmark (report)", [py, os.path.join(BACKEND, "eval", "benchmark", "bench.py"), "logs"])
 
     print("\n" + "\n".join(f"{'PASS' if ok else 'FAIL'}  {name}" for name, ok in results.items()))
     return 0 if all(results.values()) else 1
