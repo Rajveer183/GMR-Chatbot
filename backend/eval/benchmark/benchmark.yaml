@@ -22,6 +22,10 @@
 #             entities: [..]        must appear in the SQL (case-insensitive; 're:' prefix = regex)
 #             not_entities: [..]    must NOT appear
 #             carry / drop          follow-up turns: context that must survive / must be dropped
+#             metric: <id>          the declared metric the question asks for (business_rules.yaml compositions,
+#                                   e.g. installed_not_sat / eligible_pending_sat / not_yet_due). Default: read
+#                                   from the question by the composition rule (eval/benchmark/metrics.py); set it
+#                                   when the wording is not covered. 'none' = not about a declared metric.
 #   pending   why the correct behaviour is not decided yet (a business call). Every dimension is graded
 #             `unverified` until it is decided -- remove `pending` and write `expect` then.
 #
@@ -101,6 +105,14 @@ items:
   - {id: sa-15, category: sat_supply, tier: ambiguous, q: "What changed?", expect: {intent: clarify}}
   - {id: sa-16, category: sat_supply, tier: simple, q: "Non-SAT ageing of feeder meters", ref: "Non-SAT ageing for feeder meters",
      expect: {entities: [feeder]}}
+  # P0-1 live wordings (2 Dec). 'pending SAT' = the whole (installed_not_sat), per the approved composition.
+  - {id: sa-17, category: sat_supply, tier: simple, q: "How many meters are pending SAT?",
+     ref: "How many installed meters have not yet cleared SAT?", expect: {metric: installed_not_sat}}
+  # no verified Agra-only reference exists: result / value dimensions stay unverified
+  - {id: sa-18, category: sat_supply, tier: multilingual, q: "Agra mein SAT kitna pending hai",
+     expect: {metric: installed_not_sat, entities: [agra]}}
+  # no verified warehouse-wise reference (the pace-vs-stock examples are category-wise)
+  - {id: sa-19, category: sat_supply, tier: multi_condition, q: "MI pace vs stock by warehouse", expect: {entities: [warehouse]}}
 
   # ===================================================================== 3. Revenue and billing
   - {id: rv-01, category: revenue, tier: simple, q: "Invoice vs revenue released", ref: "Invoice vs revenue released"}
@@ -169,14 +181,10 @@ items:
      ref: "Low power factor vs power factor deterioration meters by project"}
   - {id: pf-11, category: pf, tier: multi_condition, q: "How many Agra meters have a deteriorating power factor?",
      ref: "Power factor deterioration in Agra", expect: {entities: [agra]}, truth: {key: [meters_with_pf_issue]}}
-  # pf-12: 'lagging meters' = lagging power factor (Low PF card) or meters lagging behind (installation / SAT)?
-  # The 19 Nov rule deliberately stopped bare 'lagging' from routing to MDM PF ('Which one is lagging?' after MI
-  # progress = behind schedule). Candidate expectations once decided:
-  #   Low PF:  expect: {domain: mdm, tables: [[lpf2_low_power_factor, lpf2_low_power_factor_meters,
-  #                                            power_factor_deterioration, power_factor_deterioration_meters]]}
-  #   clarify: expect: {intent: clarify}
-  - {id: pf-12, category: pf, tier: ambiguous, q: "show lagging meters",
-     pending: "Low PF vs ask-to-clarify for bare 'lagging meters' (not decided; see comment above)"}
+  # pf-12: no business definition of a 'lagging meter' exists (P0-2, 2 Dec): the agreed behaviour is to ask back,
+  # done by code before triage (agents/router/ambiguous.py), logged with a 'clarify' step -> observed intent
+  # 'clarify'. If the business later defines 'lagging meters', replace this with that card's expectations.
+  - {id: pf-12, category: pf, tier: ambiguous, q: "show lagging meters", expect: {intent: clarify}}
 
   # ===================================================================== 6. Outage and energy
   - {id: oe-01, category: outage_energy, tier: simple, q: "What is our feeder loss percentage?", ref: "What is the feeder loss %?"}
@@ -196,6 +204,10 @@ items:
   - {id: oe-11, category: outage_energy, tier: multi_condition, q: "Energy consumed by meter AL1159584 in July 2026",
      ref: "How much energy did meter AL1159584 consume in July 2026?", expect: {entities: [al1159584]}}
   - {id: oe-12, category: outage_energy, tier: simple, q: "Reverse flow anomalies", ref: "Reverse flow anomalies"}
+  # P0-1 live wording (2 Dec): bare 'feeder loss' = the fleet feeder-loss card (its wordings 'feeder loss
+  # percentage' / 'average feeder loss')
+  - {id: oe-13, category: outage_energy, tier: simple, q: "feeder loss", ref: "What is the feeder loss %?",
+     truth: {key: [average_loss_pct]}}
 
   # ===================================================================== 7. MDM technical KPIs
   - {id: md-01, category: mdm_technical, tier: simple, q: "What's the average voltage deviation index?", ref: "What is the average voltage deviation index?"}

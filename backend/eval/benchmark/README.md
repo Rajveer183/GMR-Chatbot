@@ -34,6 +34,30 @@ Every answer gets one verdict per dimension. The verdicts are never merged into 
 | followup | a follow-up kept what it must carry and dropped what it must drop |
 | refusal | unsafe or out-of-scope asks are declined; answerable ones are not (false refusal) |
 
+### Metric-aware dimensions (P1-1, `metrics.py`)
+
+These dimensions check whether a figure is the **right business metric under the right name**, not only whether the number is plausible. Metric definitions come from the `compositions:` block in `business_rules.yaml`. Today that holds one business-approved rule: `installed_not_sat = eligible_pending_sat + not_yet_due`.
+
+| Dimension | Pass means |
+|---|---|
+| metric_identity | the narrative names the metric the question asks for ('pending SAT' = the whole; naming a part asks for that part) |
+| metric_label | every figure shown under the asked metric's name (narrative **and** tiles) is that metric's value. Outside a composition: a tile named after a reference column shows that column's value |
+| metric_value | the asked metric's scope figure (one-row / Total-row reference) is stated under its name. Needs a **verified** reference |
+| tile_consistency | narrative and KPI tiles give the same value for every composition metric both show |
+| component_labels | figures shown under the other components' names are those components' values |
+| composition | a stated whole equals the sum of the parts stated with it; no negative part |
+| grouping | the answer's result contains every group label of the reference (right grain) |
+| unsupported | every narrative / tile figure is supported by the answer's own result (the runtime `number_check` rule) |
+
+Rules:
+
+- Identity comes from **words**: the label next to a figure, or the column a tile is named after. It is never decided by numerical similarity or by position (first or largest figure). Values are used only to tell whether the figure under a name is that name's figure.
+- The phrase lexicon (`metrics.LEXICON`) restates the composition `meaning` texts. 'non-SAT' wording is not settled by the rules and is never classified.
+- No reference, result or tile, or a whole stated in words the lexicon does not know, gives `unverified`, never a pass. Tiles missing from the log give `tile_consistency` = `unverified`.
+- Without a verified reference, labels are checked against the answer's own result columns (the reason line says `basis: answer's own result columns`). `metric_value` then stays `unverified`.
+- Label, value and unsupported checks are `stale` for answers from an earlier day. Identity, tile consistency and composition need no data, so they are graded on any day.
+- `expect.metric` in `benchmark.yaml` overrides the metric read from the question.
+
 Verdicts other than pass/fail:
 
 - `unverified`: the item has no reference. It is never counted as a pass.

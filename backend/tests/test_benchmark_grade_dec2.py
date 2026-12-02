@@ -52,9 +52,12 @@ def test_compare_rows_rounding_and_subset():
 
 def test_correct_answer_passes_every_dimension_it_tests():
     d = G.grade_item(_item(), _rec(), live=([{"installed": 4401496}], ["installed"]), ref=REF)
-    assert {k: v["result"] for k, v in d.items() if v["result"] != "n/a"} == {
+    assert {k: v["result"] for k, v in d.items() if v["result"] != "n/a" and k in G.BASE_DIMENSIONS} == {
         "intent": "pass", "refusal": "pass", "routing": "pass", "tables": "pass", "sql": "pass", "kpi": "pass",
         "numbers": "pass"}
+    # P1-1: no declared composition here -> metric dims n/a; the stated figure is in the result
+    assert {k: v["result"] for k, v in d.items() if v["result"] != "n/a" and k not in G.BASE_DIMENSIONS} == {
+        "unsupported": "pass"}
 
 
 def test_dimensions_fail_independently():
@@ -172,4 +175,5 @@ def test_pending_item_is_unverified_on_every_dimension():
     assert {d["result"] for d in out.values()} == {"unverified"} and set(out) == set(dims)
     assert bench.pending_dims({}, dims) is dims
     items = {i["id"]: i for i in bench.load_items()}
-    assert items["pf-12"].get("pending") and not items["pf-12"]["expect"]
+    # P0-2 (2 Dec) decided pf-12: no 'lagging meter' definition exists -> ask back (logged 'clarify' step)
+    assert not items["pf-12"].get("pending") and items["pf-12"]["expect"] == {"intent": "clarify"}

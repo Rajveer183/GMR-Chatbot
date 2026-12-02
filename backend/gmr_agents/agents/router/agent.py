@@ -13,6 +13,7 @@ from gmr_agents.supervisor import context
 from gmr_agents.supervisor.state import AgentState
 from gmr_agents.agents import common as C
 from gmr_agents.agents.router import triage as RT
+from gmr_agents.agents.router import ambiguous as AMB
 from gmr_agents.agents.knowledge import glossary as GL
 from gmr_agents.agents.common import _step
 from gmr_agents.agents.followups import _followup_options
@@ -37,6 +38,8 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
     ps["memory_turns"] = prior
     if (entry := GL.match(state["question"], prior)) is not None:
         return _glossary_answer(state, ps, prior, entry)
+    if (reply := AMB.match(state["question"], prior)) is not None:
+        return _clarify_answer(state, ps, prior, reply)
     triage = RT._route(ps, prior)
     if triage is None:
         triage = RT._triage(ps, prior)
@@ -78,6 +81,24 @@ def _glossary_answer(state: AgentState, ps: dict, prior: list[dict], entry: dict
     _step(ps, "glossary", t0, term=entry["id"])
     C._finish(ps, written["summary"], refused=False, source="glossary", followups=written["followups"],
               insights=written["insights"], agent=triage["domain"] or None)
+    return {"route": "answered", "triage": triage, "attempt": 0, "status": "answered", "step_count": _tick(state)}
+
+
+def _clarify_answer(state: AgentState, ps: dict, prior: list[dict], reply: str) -> dict[str, Any]:
+    """Wording with no agreed meaning ('show lagging meters', agents/router/ambiguous.py) asked back by code: no
+    triage call, no SQL. Logged as kind 'chitchat' with source 'clarify', like triage.clarify_vague."""
+    t0 = time.perf_counter()
+    triage = {"kind": "chitchat", "question": state["question"], "followup": False, "domain": "",
+              "parts": [], "examples": [], "assumption": "", "topics": [], "tables": [], "reply": reply,
+              "source": "clarify"}
+    triage["language"], ps["detected_language"] = language.resolve(
+        state["question"], ps.get("language_pref") or language.AUTO, None, prior)
+    ps["target_language"] = triage["language"]
+    ps["triage"] = triage
+    ps["routing"] = {"domain": "", "topics": [], "tables": [], "source": "clarify"}
+    ps["answer_language"] = "en"  # written in English; main._in_language translates for another target
+    _step(ps, "clarify", t0, outcome="asked which meters 'lagging' means")
+    C._finish(ps, reply, refused=False, source="clarify")
     return {"route": "answered", "triage": triage, "attempt": 0, "status": "answered", "step_count": _tick(state)}
 
 

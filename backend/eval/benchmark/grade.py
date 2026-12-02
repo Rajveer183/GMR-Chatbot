@@ -20,6 +20,9 @@ Dimensions (never combined into one score):
     completeness  every label of a short reference list (projects, zones, ...) is in the answer or its rows
     followup      a follow-up kept the context it must carry and dropped what it must drop
     refusal       out-of-scope / unsafe asks are refused; answerable asks are not (false refusal)
+  P1-1 metric-aware dimensions (eval/benchmark/metrics.py -- which business metric, under which name):
+    metric_identity, metric_label, metric_value, tile_consistency, component_labels, composition, grouping,
+    unsupported
 """
 
 from __future__ import annotations
@@ -28,8 +31,14 @@ import math
 import re
 from typing import Any, Iterable
 
-DIMENSIONS = ("intent", "routing", "tables", "entities", "sql", "kpi", "numbers", "completeness", "followup",
-              "refusal")
+try:
+    from eval.benchmark import metrics as M
+except ImportError:  # run as a script from eval/benchmark (bench.py puts this folder on sys.path)
+    import metrics as M
+
+BASE_DIMENSIONS = ("intent", "routing", "tables", "entities", "sql", "kpi", "numbers", "completeness", "followup",
+                   "refusal")
+DIMENSIONS = BASE_DIMENSIONS + M.METRIC_DIMENSIONS
 
 # Terminations where no answer was produced for reasons outside the model's reasoning.
 INFRA_TERMINATIONS = {"LLM_UNAVAILABLE", "TIMEOUT_OR_DB_UNAVAILABLE", "COST_LIMIT_EXCEEDED"}
@@ -324,9 +333,35 @@ def _entity_hit(pattern: str, haystack: str) -> bool:
 
 def grade_item(item: dict, rec: dict, *, live: tuple[list[dict], list[str]] | None = None,
                ref: tuple[list[dict], list[str]] | None = None, live_error: str | None = None,
-               ref_error: str | None = None, same_day: bool = True) -> dict[str, dict]:
+               ref_error: str | None = None, same_day: bool = True,
+               live_extra: list[tuple[list[dict], list[str]]] | None = None,
+               compositions: list[dict] | None = None) -> dict[str, dict]:
     """Verdict per dimension for one benchmark item and the chatbot's record of its answer.
-    `live` / `ref` = (rows, columns) of the live SQL and the reference SQL, both re-run now (None = not run)."""
+    `live` / `ref` = (rows, columns) of the live SQL and the reference SQL, both re-run now (None = not run).
+    `live_extra` = the answer's extra queries' results; `compositions` = declared whole/parts (default: rules)."""
+    out = _grade_base(item, rec, live=live, ref=ref, live_error=live_error, ref_error=ref_error, same_day=same_day)
+    if all(v["result"] == "excluded" for v in out.values()):
+        for d in M.METRIC_DIMENSIONS:
+            out[d] = dict(out["intent"])
+        return out
+    exp = item.get("expect") or {}
+    if not (_answered_data(rec, exp)):
+        for d in M.METRIC_DIMENSIONS:
+            out[d] = {"result": "n/a", "why": ""}
+        return out
+    truth = item.get("truth") or {}
+    out.update(M.grade_metrics(item, rec, live=None if live_error else live, live_extra=live_extra,
+                               ref=None if ref_error else ref, ref_verified=truth.get("status") == "verified",
+                               same_day=same_day, comps=compositions))
+    return out
+
+
+def _answered_data(rec: dict, exp: dict) -> bool:
+    return observed_intent(rec) == "data" and exp.get("intent", "data") == "data"
+
+
+def _grade_base(item: dict, rec: dict, *, live, ref, live_error, ref_error, same_day) -> dict[str, dict]:
+    """The R12 dimensions (unchanged)."""
     exp = item.get("expect") or {}
     truth = item.get("truth") or {}
     want_intent = exp.get("intent", "data")
@@ -337,7 +372,7 @@ def grade_item(item: dict, rec: dict, *, live: tuple[list[dict], list[str]] | No
         out[dim] = {"result": result, "why": why}
 
     if got == "infra_error":
-        for d in DIMENSIONS:
+        for d in BASE_DIMENSIONS:
             put(d, "excluded", f"no answer: {rec.get('termination') or rec.get('http_error')}")
         return out
 

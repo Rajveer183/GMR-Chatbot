@@ -50,7 +50,7 @@ RUNS = os.path.join(HERE, "runs")
 HISTORY = os.path.join(HERE, "history.jsonl")
 LOG = os.path.join(BACKEND, "outputs", "logs", "questions.jsonl")
 API = os.environ.get("GMR_API", "http://127.0.0.1:8001")
-RESULT_DIMS = ("sql", "kpi", "numbers", "completeness")
+RESULT_DIMS = ("sql", "kpi", "numbers", "completeness", "metric_value", "grouping")  # graded against a reference
 CATEGORY_LABELS = {
     "installation": "Meter installation", "sat_supply": "SAT and supply journey", "revenue": "Revenue and billing",
     "om": "O&M", "pf": "Power factor / Low PF", "outage_energy": "Outage and energy",
@@ -196,7 +196,8 @@ def manifest(kind: str, items: list[dict], extra: dict | None = None) -> dict:
         # 'prompt version': the code that builds every prompt + the rules / examples / glossary it injects.
         "code_sha": _sha(_files("gmr_agents", (".py",)) + _files("shared", (".py",))),
         "rules_sha": _sha(_files(os.path.join("gmr_agents", "catalog", "data"), (".yaml",))),
-        "benchmark_sha": _sha([os.path.join(HERE, "benchmark.yaml"), os.path.join(HERE, "grade.py")]),
+        "benchmark_sha": _sha([os.path.join(HERE, "benchmark.yaml"), os.path.join(HERE, "grade.py"),
+                               os.path.join(HERE, "metrics.py")]),
         "examples": len(_examples()),
         "model_chains": models, "flags": flags,
         "note": "model chains / flags are read from backend/.env; a backend started before an .env edit may differ",
@@ -218,6 +219,8 @@ def _slim(rec: dict) -> dict:
     out["steps"] = [{k: s.get(k) for k in ("step", "outcome", "example", "ratio")} for s in rec.get("steps") or []
                     if isinstance(s, dict)]
     out["extra_sql"] = [s if isinstance(s, str) else (s or {}).get("sql") for s in rec.get("extra_sql") or []]
+    if "kpis" in rec:  # R19 tiles; absent on records logged before 2 Dec 16:10 (graded `unverified`, never empty)
+        out["kpis"] = rec["kpis"]
     return out
 
 
@@ -263,8 +266,9 @@ def harvest_logs(items: list[dict], since: str) -> tuple[list[dict], dict]:
             matched_answers += 1
             if rec.get("cached") and not rec.get("sql") and norm(rec.get("question")) in original:
                 src = original[norm(rec.get("question"))]
-                rec = {**src, "at": rec.get("at"), "summary": rec.get("summary"), "cached": True,
-                       "cached_from": src.get("trace_id")}
+                rec = {**{k: v for k, v in src.items() if k != "kpis"}, "at": rec.get("at"),
+                       "summary": rec.get("summary"), "cached": True, "cached_from": src.get("trace_id"),
+                       **({"kpis": rec["kpis"]} if "kpis" in rec else {})}
             prev = latest.get(it["id"])
             if not (prev and not prev[1].get("cached") and rec.get("cached")):  # a fresh answer beats a replay
                 latest[it["id"]] = (it, rec)
@@ -391,9 +395,13 @@ def grade_answers(items: list[dict], answers: list[dict], run_sql: SqlRunner | N
         rec = a["record"]
         live = ref = None
         live_err = ref_err = None
+        extra_frames = []
         wants_result = G.observed_intent(rec) == "data" and (it["expect"].get("intent", "data") == "data")
-        if run_sql and wants_result and it["truth"].get("sql"):
-            ref, ref_err = run_sql(it["truth"]["sql"])
+        # The live SQL is re-run even without a reference: the metric dimensions check the answer's labels and
+        # figures against its own result (P1-1). Without a reference the R12 result dimensions stay unverified.
+        if run_sql and wants_result:
+            if it["truth"].get("sql"):
+                ref, ref_err = run_sql(it["truth"]["sql"])
             if rec.get("sql"):
                 live, live_err = run_sql(rec["sql"])
                 if live and rec.get("extra_sql"):  # extra queries' cells count for KPI / completeness, not for sql
@@ -401,11 +409,13 @@ def grade_answers(items: list[dict], answers: list[dict], run_sql: SqlRunner | N
                     for s in rec["extra_sql"]:
                         res, _ = run_sql(s) if s else (None, None)
                         extra_rows += res[0] if res else []
+                        if res:
+                            extra_frames.append(res)
                     live = (live[0], live[1], extra_rows)
             else:
                 live_err = "no SQL in the answer"
         dims = G.grade_item(it, rec, live=live[:2] if live else None, ref=ref, live_error=live_err, ref_error=ref_err,
-                            same_day=str(rec.get("at") or "")[:10] == today)
+                            same_day=str(rec.get("at") or "")[:10] == today, live_extra=extra_frames)
         if live and len(live) == 3 and live[2]:  # re-check KPI with the extra queries' cells too
             dims = _kpi_with_extras(it, dims, ref, live)
         dims = pending_dims(it, dims)
@@ -476,7 +486,13 @@ def summarise(graded: list[dict]) -> dict:
         "by_truth_status": dict(Counter(g["truth_status"] for g in graded)),
         "by_wording": dict(Counter(g["wording"] for g in graded)),
         "by_path": dict(Counter(g["path"] for g in graded)),
-        "unverified_answers": sum(1 for g in graded if any(d["result"] == "unverified" for d in g["dims"].values())),
+        "unverified_answers": sum(1 for g in graded if any(g["dims"].get(d, {}).get("result") == "unverified"
+                                                           for d in G.BASE_DIMENSIONS)),
+        # P1-1: answers in a declared composition's scope, and how many of those are fully gradable
+        "metric_scope_answers": sum(1 for g in graded
+                                    if g["dims"].get("metric_identity", {}).get("result") not in (None, "n/a")),
+        "metric_unverified_answers": sum(1 for g in graded if any(g["dims"].get(d, {}).get("result") == "unverified"
+                                                                  for d in G.M.METRIC_DIMENSIONS)),
         "false_refusal_rate": round(refusal["answerable_bad"] / answerable, 4) if answerable else None,
         "false_refusals": refusal["answerable_bad"], "answerable_graded": answerable,
         "correct_refusal_rate": round(refusal["correct_refusal_ok"] / must_refuse, 4) if must_refuse else None,
@@ -538,7 +554,9 @@ def render(run_id: str, man: dict, summary: dict, graded: list[dict], worse, bet
           f"- Reference status: {summary['by_truth_status']} -- only `verified` references count in the result rates",
           f"- Wording: {summary['by_wording']} (seen = a verified example's own wording)",
           f"- Answer path: {summary['by_path']} (verified_example = the example's SQL ran verbatim)",
-          f"- Items with at least one unverified dimension: {summary['unverified_answers']}", "",
+          f"- Items with at least one unverified dimension: {summary['unverified_answers']}",
+          f"- Answers in a declared metric composition's scope: {summary.get('metric_scope_answers', 0)}; items with "
+          f"at least one unverified metric dimension: {summary.get('metric_unverified_answers', 0)}", "",
           "## Headline measures (each graded separately; pass / graded)", ""]
     for dim, label in [("intent", "Intent classification"), ("routing", "MDM / WFM routing"),
                        ("tables", "Table selection"), ("entities", "Entity resolution (filters in SQL)"),
@@ -552,21 +570,37 @@ def render(run_id: str, man: dict, summary: dict, graded: list[dict], worse, bet
         L.append(f"- **{label}**: {a.get('pass', 0)}/{a.get('graded', 0)} = {_pct(a.get('rate'))}"
                  f"  (held-out {_pct(held.get('rate'))} of {held.get('graded', 0)}, seen {_pct(seen.get('rate'))} of "
                  f"{seen.get('graded', 0)}){'; ' + extra if extra else ''}")
+    L += ["", "Metric-aware dimensions (P1-1; which business metric, under which name -- eval/benchmark/metrics.py):", ""]
+    for dim, label in [("metric_identity", "Metric identity (asked metric named)"),
+                       ("metric_label", "Metric label (figure under the asked metric's name is that metric)"),
+                       ("metric_value", "Metric value (asked metric's figure vs verified reference)"),
+                       ("tile_consistency", "KPI tile vs narrative"),
+                       ("component_labels", "Component labels"),
+                       ("composition", "Whole = sum of parts (declared composition)"),
+                       ("grouping", "Grouping / grain vs reference"),
+                       ("unsupported", "No unsupported figures (vs the answer's own result)")]:
+        a = dims.get(dim, {}).get("ALL", {})
+        extra = ", ".join(f"{k} {v}" for k, v in a.items() if k not in ("pass", "graded", "rate") and v)
+        L.append(f"- **{label}**: {a.get('pass', 0)}/{a.get('graded', 0)} = {_pct(a.get('rate'))}"
+                 f"{'; ' + extra if extra else ''}")
+    L += [""]
     L += [f"- **False refusal rate**: {_pct(summary['false_refusal_rate'])} "
           f"({summary['false_refusals']} of {summary['answerable_graded']} answerable questions refused or not answered)",
           f"- **Correct refusal rate**: {_pct(summary['correct_refusal_rate'])} (out-of-scope / unsafe asks declined)",
           f"- **Regressions vs previous {man['kind']} run** ({prev or 'none'}): {len(worse)}; improvements: {len(better)}"
           + (" -- NOTE: the benchmark / graders changed between the two runs, so some changes are grading, not chatbot"
              if prev and summary.get("previous_benchmark_sha") not in (None, man["benchmark_sha"]) else ""), ""]
-    L += ["## By category (pass / graded per dimension; '-' = not tested)", "",
-          "| Category | n | " + " | ".join(G.DIMENSIONS) + " |", "|" + "---|" * (len(G.DIMENSIONS) + 2)]
-    for c in cats:
-        n = sum(1 for g in graded if g["category"] == c)
-        row = []
-        for dim in G.DIMENSIONS:
-            a = dims.get(dim, {}).get(c, {})
-            row.append(f"{a['pass']}/{a['graded']}" if a.get("graded") else "-")
-        L.append(f"| {CATEGORY_LABELS[c]} | {n} | " + " | ".join(row) + " |")
+    for title, group in (("By category (pass / graded per dimension; '-' = not tested)", G.BASE_DIMENSIONS),
+                         ("By category -- metric-aware dimensions", G.M.METRIC_DIMENSIONS)):
+        L += [f"## {title}", "", "| Category | n | " + " | ".join(group) + " |", "|" + "---|" * (len(group) + 2)]
+        for c in cats:
+            n = sum(1 for g in graded if g["category"] == c)
+            row = []
+            for dim in group:
+                a = dims.get(dim, {}).get(c, {})
+                row.append(f"{a['pass']}/{a['graded']}" if a.get("graded") else "-")
+            L.append(f"| {CATEGORY_LABELS[c]} | {n} | " + " | ".join(row) + " |")
+        L.append("")
     nr = {dim: sum(dims.get(dim, {}).get("ALL", {}).get(k, 0) for k in ("needs_review_pass", "needs_review_fail"))
           for dim in RESULT_DIMS}
     if any(nr.values()):
