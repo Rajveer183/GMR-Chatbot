@@ -1590,6 +1590,20 @@ topics:
                feeder_code, feeder_name, dtr_code, dtr_name, 'replaced meter', replaced_by, replaced_on
         FROM hes_gold.dim_meter_replaced WHERE meter_no = 'AL1159584'
 
+# Whole = sum of its parts, as the rules above already define it (no new rule here: each entry restates one).
+# Answer writer only (presentation/analyst.declared_parts): used when the SQL reads every listed table and the
+# figures add up on EVERY row; then FACTS names the whole as the headline and the others as its parts.
+# R16, 2 Dec: 'What is the SAT pending count by zone?' -- tiles led with installed_not_sat 589,691, the answer
+# listed each zone's eligible_pending_sat (263,249 in all) as 'SAT pending count'.
+compositions:
+  - whole: installed_not_sat
+    meaning: "meters installed but not yet SAT-done ('pending SAT' / 'without SAT' / 'not SAT done' in any words)"
+    parts:
+      eligible_pending_sat: "installed on/before the project's SAT cutoff, not yet in a SAT batch (the Non-SAT card)"
+      not_yet_due: "installed after the SAT cutoff, not yet due for SAT"
+    tables: [gold_mi_sat_invoice_snapshot, gold_non_sat_ageing_snapshot]
+    source: "topics.sat_progress.answer_notes: Installed-not-SAT = eligible pending + not yet due"
+
 # Domain words people use -> the programme's own terms. Retrieval only: the
 # query is expanded with these before BM25 + embedding search (never changes
 # the question the LLM answers).

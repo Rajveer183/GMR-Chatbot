@@ -66,6 +66,11 @@ def global_rules() -> list[str]:
     return list((_data().get("global") or {}).get("rules") or [])
 
 
+def compositions() -> list[dict]:
+    """Whole = sum of parts relations restated from the rules (business_rules.yaml compositions)."""
+    return [c for c in _data().get("compositions") or [] if isinstance(c, dict) and c.get("whole") and c.get("parts")]
+
+
 def glossary() -> dict[str, str]:
     return dict(_data().get("explain_only") or {})
 

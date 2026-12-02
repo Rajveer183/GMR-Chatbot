@@ -431,6 +431,60 @@ def overall_and_parts(sql: str | None, df: pd.DataFrame | None) -> str:
     return "\n".join(lines)
 
 
+def declared_parts(sql: str | None, df: pd.DataFrame | None, compositions: list[dict] | None) -> str:
+    """Whole + parts declared by a business rule (business_rules.compositions), said to the answer writer when the
+    result really is that split: the SQL reads every declared table and, on EVERY row (Total row included),
+    whole = sum of parts with no part negative or missing. Any row that fails -> nothing is said.
+    The relation comes from the rule, never from column names: a name match alone (or a coincidental sum) is not
+    enough, and other columns are never called parts. Which figure leads still follows the question -- a question
+    naming one part is answered with that part.
+    R16, 2 Dec: 'What is the SAT pending count by zone?' -- the tiles led with installed_not_sat (589,691 in all), the
+    answer listed each zone's eligible_pending_sat (263,249 in all) as the 'SAT pending count'. FACTS had given the
+    three columns as peers; nothing said one is the whole and the others split it."""
+    if not sql or not compositions or not isinstance(df, pd.DataFrame) or df.empty:
+        return ""
+    low = str(sql).lower()
+    labels = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    is_total = pd.Series(False, index=df.index)
+    for c in labels:
+        is_total |= df[c].astype(str).str.strip().str.lower().str.match(r"(?:grand )?total\b")
+    lines = []
+    for comp in compositions:
+        whole, parts = str(comp.get("whole") or ""), dict(comp.get("parts") or {})
+        cols = [whole, *parts]
+        if (len(parts) < 2 or not all(c in df.columns for c in cols)
+                or not all(str(t).lower() in low for t in comp.get("tables") or [])):
+            continue
+        vals = df[cols].apply(pd.to_numeric, errors="coerce")
+        if vals.isna().any().any() or (vals[list(parts)] < 0).any().any():
+            continue
+        if ((vals[list(parts)].sum(axis=1) - vals[whole]).abs() > 0.5).any():
+            continue
+        group = labels[0] if labels and len(df) > 1 else None
+        per = f" and for EACH {group}" if group else ""
+        text = (f"- WHOLE AND PARTS (business rule, checked by code on every row): {whole} = "
+                f"{' + '.join(parts)} -- the parts do not overlap and together make the whole. "
+                f"{whole} = {comp.get('meaning') or 'the whole'}; "
+                + "; ".join(f"{p} = {m}" for p, m in parts.items()) + ". "
+                f"Which figure leads follows the QUESTION: if it names one part (in that part's words), lead with "
+                f"that part for the scope{per}; otherwise it asks for the whole -- lead with {whole} for the scope{per}, then "
+                f"its split. Never put a part's figure under the whole's name.")
+        items = vals[~is_total]
+        if group and is_total.sum() == 1 and len(items) >= 2:
+            adds = abs(float(items[whole].sum()) - float(vals.loc[is_total, whole].iloc[0])) <= 0.5
+            text += (f" The {group} figures of {whole} add up to its Total row." if adds else
+                     f" The {group} figures of {whole} do NOT add up to its Total row -- quote the Total row, "
+                     "never their sum.")
+        order = re.search(r"\border\s+by\b(.*)$", low, re.S)
+        hits = [(m.start(), c) for c in cols if order
+                for m in [re.search(rf"\b{re.escape(c.lower())}\b", order.group(1))] if m]
+        lead = min(hits)[1] if hits else None
+        if group and lead and lead != whole:
+            text += f" Rows are ordered by {lead}; that order does not make it the headline."
+        lines.append(text)
+    return "\n".join(lines)
+
+
 def _total_row_lines(df: pd.DataFrame, rows: pd.DataFrame, is_total: pd.Series, labels: list, numeric: list) -> list[str]:
     """One Total row: the overall figure, the breakdown items and each item's share of the Total."""
     # The overall figure is the Total row, never the item that shares the place's name: 'agra

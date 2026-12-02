@@ -18,7 +18,7 @@ from gmr_agents.checks import (concise, extreme_check, format_check, freshness, 
 import logging
 from gmr_agents.agents.common import _ALL_TIME_LEAD_RE, _ANSWER_ROWS, _PAST_DATE_RE, _PERIOD_RE, _emit, _step, _today
 from gmr_agents.agents.followups import _followup_options, _options_text, _pick_followups
-from gmr_agents.presentation.analyst import clear_date, date_window, month_to_date, partial_periods, month_spans, stated_figures, result_facts, result_preview, short_weeks, overall_and_parts
+from gmr_agents.presentation.analyst import clear_date, date_window, month_to_date, partial_periods, month_spans, stated_figures, result_facts, result_preview, short_weeks, overall_and_parts, declared_parts
 from gmr_agents.presentation.blocks import _tidy_ts, month_words
 from gmr_agents.presentation import drivers as _drivers, investigate as _investigate, stats as _stats
 
@@ -149,6 +149,9 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
     split = overall_and_parts(plan.get("sql"), result.get("result"))  # one row only; result_facts needs 2+
     if split:
         facts = f"{facts}\n{split}" if facts else split
+    whole = declared_parts(plan.get("sql"), result.get("result"), business_rules.compositions())  # R16
+    if whole:
+        facts = f"{facts}\n{whole}" if facts else whole
     parts.append(f"RESULT ({n} row(s){more}; total available: {result.get('group_count')}):\n"
                  + injection.wrap(preview, "database"))
     options = _followup_options(triage)
