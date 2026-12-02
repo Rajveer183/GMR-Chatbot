@@ -210,20 +210,109 @@ _LAYOUT_MIN_SENTS = 3
 _LAYOUT_MIN_WORDS = 40
 
 
+_FIG = r"₹?\d[\d,]*(?:\.\d+)?%?"
+# 'Installed meters not yet SAT: 589,691 (AGRA 205,671; KASHI 200,838; TRIVENI 183,182).'
+_METRIC_SENT_RE = re.compile(rf"^(?P<label>[A-Za-z][^:\d()]{{1,60}}?):\s+(?P<total>{_FIG})\s*\((?P<parts>[^()]+)\)\.?$")
+_PART_RE = re.compile(rf"^(?P<name>[A-Za-z][^\d:;()]{{0,50}}?)\s*[:–—-]?\s+(?P<val>{_FIG})$")
+_PART_SPLIT_RE = re.compile(r";\s*|,\s+(?=[A-Za-z])")
+# A breakdown item: 'MIRZAPUR – 63,817 (...)'.
+_ITEM_RE = re.compile(r"^[A-Za-z][^\d:]{0,50}?\s[–—-]\s₹?\d")
+
+
+def _int(fig: str) -> int | None:
+    s = fig.replace(",", "").lstrip("₹")
+    return int(s) if s.isdigit() else None
+
+
+def _lower_label(label: str) -> str:
+    """'Eligible pending SAT' -> 'eligible pending SAT'; an acronym ('SAT pending') keeps its case."""
+    return label[:1].lower() + label[1:] if len(label) > 1 and label[1:2].islower() else label
+
+
+def _metric(sent: str):
+    """(label, total, [(name, value)]) of a 'Label: total (NAME n; NAME n)' sentence, else None."""
+    m = _METRIC_SENT_RE.match(sent.strip())
+    if not m:
+        return None
+    parts = []
+    for p in _PART_SPLIT_RE.split(m.group("parts").strip()):
+        pm = _PART_RE.match(p.strip())
+        if not pm:
+            return None
+        parts.append((pm.group("name").strip(), pm.group("val")))
+    return (m.group("label").strip(), m.group("total"), parts) if len(parts) >= 2 else None
+
+
+def _pivot(sents: list[str]) -> list[str] | None:
+    """Several measures each written as 'Label: total (A x; B y; C z)' over the SAME places -> one line per place,
+    the way a zone breakdown reads: a headline with the totals, then '• A – x (y label2, z label3).' (user, 2 Dec).
+    When the first measure is the sum of the others (whole and its parts, total and every place) the parts go in
+    brackets after the whole; otherwise every measure is named. Same figures and labels -- only the order changes."""
+    run, start = [], None
+    for i, s in enumerate(sents):
+        m = _metric(s)
+        if m and (not run or [n for n, _ in m[2]] == [n for n, _ in run[0][2]]):
+            start = i if start is None else start
+            run.append(m)
+        elif len(run) >= 2:
+            break
+        else:
+            run, start = ([m], i) if m else ([], None)
+    if len(run) < 2:
+        return None
+    names = [n for n, _ in run[0][2]]
+    labels = [r[0] for r in run]
+
+    def ints(vals):
+        return [_int(v) for v in vals]
+
+    def whole_and_parts(vals) -> bool:
+        n = ints(vals)
+        return None not in n and n[0] == sum(n[1:])
+
+    totals = [r[1] for r in run]
+    per_place = [[r[2][k][1] for r in run] for k in range(len(names))]
+    if whole_and_parts(totals) and all(whole_and_parts(v) for v in per_place):
+        def brackets(vals):
+            return ", ".join(f"{v} {_lower_label(lb)}" for v, lb in zip(vals[1:], labels[1:]))
+        head = f"{labels[0]}: {totals[0]} ({brackets(totals)})."
+        rows = [f"• {nm} – {v[0]} ({brackets(v)})." for nm, v in zip(names, per_place)]
+    else:
+        head = "; ".join(f"{lb if i == 0 else _lower_label(lb)}: {t}" for i, (lb, t) in enumerate(zip(labels, totals))) + "."
+        rows = [f"• {nm} – " + ", ".join(f"{_lower_label(lb)} {v}" for lb, v in zip(labels, vals)) + "."
+                for nm, vals in zip(names, per_place)]
+    return [*sents[:start], head, *rows, *sents[start + len(run):]]
+
+
+def _split_head(head: str, rest: list[str]) -> tuple[str, list[str]]:
+    """'SAT pending counts by zone: PRAYAGRAJ II – 101,080 (...).' over bullets of the same shape -> the lead-in on
+    its own line and the first place as the first bullet, like the others."""
+    m = re.match(r"^([^\d:]{3,80}):\s+(.+)$", head)
+    if m and _ITEM_RE.match(m.group(2)) and rest and all(_ITEM_RE.match(s) for s in rest):
+        return m.group(1).rstrip() + ":", [m.group(2), *rest]
+    return head, rest
+
+
 def layout(text: str) -> str:
     """A summary written as one block of 3+ sentences (40+ words) laid out for reading: the first sentence (the
     direct answer) on its own line, the rest below it -- as '• ' bullets when each carries a figure (a breakdown),
-    else one sentence per line. Text that already has lines, bullets or a table is left alone; no word changes."""
+    else one sentence per line. Several measures each listed over the same places ('Label: total (A x; B y)') are
+    turned into one bullet per place, at any length. Text that already has lines, bullets or a table is left alone;
+    no figure changes."""
     from gmr_agents.checks.format_check import sentences
 
     raw = str(text or "")
     body = raw.strip()
-    if not body or "\n" in body or "|" in body or "`" in body or len(body.split()) < _LAYOUT_MIN_WORDS:
+    if not body or "\n" in body or "|" in body or "`" in body:
         return raw
     sents = sentences(body)
-    if len(sents) < _LAYOUT_MIN_SENTS:
+    pivoted = _pivot(sents)
+    if pivoted:
+        return "\n".join(pivoted)
+    if len(body.split()) < _LAYOUT_MIN_WORDS or len(sents) < _LAYOUT_MIN_SENTS:
         return raw
     head, rest = sents[0], sents[1:]
     if all(_NUM_RE.search(s) for s in rest):
+        head, rest = _split_head(head, rest)
         return head + "\n" + "\n".join(f"• {s}" for s in rest)
     return "\n".join([head, *rest])
