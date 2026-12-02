@@ -17,6 +17,12 @@ from gmr_agents.agents.common import _IST, _finish, termination_reason
 log = logging.getLogger("gmr_agents.llm_pipeline")  # same logger name as before the split
 
 
+def kpi_log(kpis) -> list[str]:
+    """The KPI tiles as 'Label: value' strings for questions.jsonl (at most 6; eval/benchmark/grade.py reads them)."""
+    return [f"{k.get('label')}: {k.get('formatted_value') or k.get('value')}"
+            for k in (kpis or [])[:6] if isinstance(k, dict)]
+
+
 def run_agent(question: str, *, prior_questions: list[str] | None = None, prior_turns: list[dict] | None = None,
               trace_id: str | None = None, session_id: str | None = None, emit=None,
               response_language: str = language.AUTO) -> dict:
@@ -88,6 +94,9 @@ def run_agent(question: str, *, prior_questions: list[str] | None = None, prior_
         "sql": plan.get("sql"), "extra_sql": plan.get("extra_sql"), "reasoning": plan.get("reasoning"),
         "rows": state.get("row_count"),
         "refused": bool(state.get("refused")), "summary": (state.get("summary") or "")[:500], "error": error,
+        # The KPI tiles the user saw (R19/R23, 2 Dec): eval/benchmark/grade.py reads them; without them a figure
+        # shown only in a tile, or a whole-vs-part headline, cannot be graded after the day's data moves on.
+        "kpis": kpi_log(state.get("kpis")),
         "total_ms": total_ms, "models": ok_models, "llm_calls": len(calls),
         "llm_ms": round(sum(c["ms"] for c in calls), 1),
         "tokens": sum((c.get("prompt_tokens") or 0) + (c.get("completion_tokens") or 0) for c in calls),

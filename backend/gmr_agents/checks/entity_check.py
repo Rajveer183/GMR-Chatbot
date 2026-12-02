@@ -153,16 +153,27 @@ def pending_sat_count_question(question: str) -> bool:
                 and not _SAT_TICKET_RE.search(question) and not _SERIAL_RE.search(question))
 
 
-def required_tables(question: str) -> list[str]:
+# A meter serial in the question (letters then digits, e.g. AL1228741): the question side of the one-meter master
+# rule in check() ('dim_meter UNION ALL dim_meter_replaced').
+_MASTER_SERIAL_RE = re.compile(r"\b(?=[A-Za-z]{1,4}\d)[A-Za-z]{1,4}\d{6,10}\b")
+
+
+def required_tables(question: str, tables=()) -> list[str]:
     """Tables check() will ask for on this question whatever the SQL says, so the planner's FIRST prompt can hold
     them (agents/sql_writer/planner._plan_prompt). R15, 2 Dec: with lean scope the router often named only the
     Non-SAT Ageing table for a plain pending-SAT count; the split rule then demanded installed_not_sat from
     gold_mi_sat_invoice_snapshot, which the planner had never been shown. 30 days of logs: first attempt OK 14/36
     without that table in the schema vs 36/54 with it (split-rule repairs 19/36 vs 11/54).
-    'ELIGIBLE pending SAT' is the ageing card alone (exempt in check()), so it needs nothing extra."""
+    'ELIGIBLE pending SAT' is the ageing card alone (exempt in check()), so it needs nothing extra.
+    `tables` = the tables already chosen for the first schema. R17, 2 Dec: a meter serial + dim_meter chosen ->
+    check() demands dim_meter_replaced too (one-meter master rule); 30 days: 6/6 lean-path lookups with
+    first schema ['dim_meter'] were sent back for it ('Details of consumer AL1157049', 'Which feeder is ...')."""
+    out = []
     if pending_sat_count_question(question) and not _ELIGIBLE_PENDING_RE.search(question):
-        return list(SAT_SPLIT_TABLES)
-    return []
+        out += list(SAT_SPLIT_TABLES)
+    if _MASTER_SERIAL_RE.search(question) and any(str(t).lower() == "dim_meter" for t in tables):
+        out.append("dim_meter_replaced")
+    return out
 _CONSUMER_RE = re.compile(r"\bconsumers?\b(?!\s*(number|no\b|id\b|name|account|code))", re.I)
 _TYPE_WISE_RE = re.compile(r"\btype[- ]?wise\b|\bby (meter )?types?\b|\btypes? wise\b|\beach type\b", re.I)
 _PLACE_LEVELS = {"circle", "division", "sub_division"}
@@ -691,7 +702,7 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
             problems.append("HES readings run June - early August 2026: 'last month' / 'this month' = July 2026 "
                             "(daily_usage) or the latest full day DATE '2026-08-02' (block_usage), never the calendar month")
         # Live 10 Nov: replaced meter AL1228741 'not found' -- swapped-out meters live only in dim_meter_replaced.
-        if re.search(r"\bhes_gold\.dim_meter\b", low) and re.search(r"\b(?=[A-Za-z]{1,4}\d)[A-Za-z]{1,4}\d{6,10}\b", question) \
+        if re.search(r"\bhes_gold\.dim_meter\b", low) and _MASTER_SERIAL_RE.search(question) \
                 and "dim_meter_replaced" not in low and not _SILVER_READINGS.search(low):
             problems.append("one meter's master row: dim_meter UNION ALL dim_meter_replaced (a replaced meter is only in "
                             "hes_gold.dim_meter_replaced) -- say which one it was found in")

@@ -942,7 +942,10 @@ examples:
             FROM gmr_wfm_silver.unified_installations WHERE new_meter_serial_number = 'HP8500592') r
       ORDER BY r.updated_at DESC
 
-  - q: ["How many installed meters have not yet cleared SAT?", "how many meters are sat pending in Kashi", "meters pending SAT", "SAT pending meters", "feeder meters without sat", "meters without SAT", "how many meters not SAT done"]
+  # R18, 2 Dec: 'How many meters are pending SAT?' / 'Agra mein SAT kitna pending hai' moved here from the
+  # eligible-only Kashi example -- unqualified pending SAT = installed_not_sat with its split (business_rules
+  # compositions, signed off 2 Dec); routed there, every such question was sent back by the split rule.
+  - q: ["How many installed meters have not yet cleared SAT?", "how many meters are sat pending in Kashi", "meters pending SAT", "SAT pending meters", "feeder meters without sat", "meters without SAT", "how many meters not SAT done", "How many meters are pending SAT?", "Agra mein SAT kitna pending hai"]
     suggest: "How many installed meters have not yet cleared SAT?"
     note: "installed_not_sat from public.gold_mi_sat_invoice_snapshot (= MI - SAT on the MI vs SAT card); eligible_pending_sat = the Non-SAT Ageing card's total (gold_non_sat_ageing_snapshot); a place / category goes on the outer query AND both subqueries (Kashi: LOWER(project) = 'kashi' three times); not_yet_due = the difference. The answer is installed_not_sat_total; the two 'of_which' columns are its parts (they add up to it) -- never add them to it, and never call the total 'eligible'."
     sql: |
@@ -1872,7 +1875,7 @@ examples:
           GROUP BY project
           ORDER BY project
 
-  - q: ["How many eligible meters in Kashi are still to pass SAT?", "Agra mein SAT kitna pending hai", "eligible pending SAT in a project", "How many meters are pending SAT?"]
+  - q: ["How many eligible meters in Kashi are still to pass SAT?", "eligible pending SAT in a project"]
     suggest: "How many eligible meters in Kashi are still to pass SAT?"
     note: "Eligible pending SAT = the Non-SAT Ageing card (gold_non_sat_ageing_snapshot total; the MI vs SAT flags differ by a few meters). Not yet due = installed after the cutoff, not pending. Lead with the eligible pending figure."
     sql: |
@@ -1903,7 +1906,7 @@ examples:
       GROUP BY ROLLUP (category)
       ORDER BY GROUPING(category) DESC, non_sat_120_plus_days DESC
 
-  - q: ["Which project has the most non-SAT meters?", "Which project has the most meters pending SAT?", "non-SAT meters project wise"]
+  - q: ["Which project has the most non-SAT meters?", "non-SAT meters project wise"]  # 'most meters pending SAT' = e65 (whole + split), R18
     note: "Eligible pending per project = the Non-SAT Ageing card (gold_non_sat_ageing_snapshot), with Total; worst = most pending."
     sql: |
       SELECT CASE WHEN GROUPING(project) = 1 THEN 'Total' ELSE UPPER(project) END AS project,
