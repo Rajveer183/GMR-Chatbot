@@ -22,6 +22,8 @@
 #             entities: [..]        must appear in the SQL (case-insensitive; 're:' prefix = regex)
 #             not_entities: [..]    must NOT appear
 #             carry / drop          follow-up turns: context that must survive / must be dropped
+#   pending   why the correct behaviour is not decided yet (a business call). Every dimension is graded
+#             `unverified` until it is decided -- remove `pending` and write `expect` then.
 #
 # Wording: an item whose q equals any verified example wording is graded as SEEN (the router can match
 # it to the example and, with SQL_VERIFIED_DIRECT, run that example's SQL verbatim). Every other item is
@@ -167,9 +169,14 @@ items:
      ref: "Low power factor vs power factor deterioration meters by project"}
   - {id: pf-11, category: pf, tier: multi_condition, q: "How many Agra meters have a deteriorating power factor?",
      ref: "Power factor deterioration in Agra", expect: {entities: [agra]}, truth: {key: [meters_with_pf_issue]}}
+  # pf-12: 'lagging meters' = lagging power factor (Low PF card) or meters lagging behind (installation / SAT)?
+  # The 19 Nov rule deliberately stopped bare 'lagging' from routing to MDM PF ('Which one is lagging?' after MI
+  # progress = behind schedule). Candidate expectations once decided:
+  #   Low PF:  expect: {domain: mdm, tables: [[lpf2_low_power_factor, lpf2_low_power_factor_meters,
+  #                                            power_factor_deterioration, power_factor_deterioration_meters]]}
+  #   clarify: expect: {intent: clarify}
   - {id: pf-12, category: pf, tier: ambiguous, q: "show lagging meters",
-     expect: {domain: mdm, tables: [[lpf2_low_power_factor, lpf2_low_power_factor_meters, power_factor_deterioration,
-                                      power_factor_deterioration_meters]]}}
+     pending: "Low PF vs ask-to-clarify for bare 'lagging meters' (not decided; see comment above)"}
 
   # ===================================================================== 6. Outage and energy
   - {id: oe-01, category: outage_energy, tier: simple, q: "What is our feeder loss percentage?", ref: "What is the feeder loss %?"}

@@ -147,3 +147,29 @@ def test_ranking_answer_names_the_leader_and_may_return_the_full_list():
              {"p": "TRIVENI", "n": 25398}], ["p", "n"])
     d = G.grade_item(_item(), _rec(summary="KASHI installed the most, 32,376 units."), live=live, ref=ref)
     assert d["numbers"]["result"] == "pass" and d["sql"]["result"] == "pass"
+
+
+# --- R14 (2 Dec): seen/held-out by the fast path's own key; pending business decisions are unverified ---------
+
+import bench  # noqa: E402
+
+
+def test_fast_path_key_matches_the_sql_writer():
+    from gmr_agents.agents.sql_writer.agent import _words
+    for q in ("DT loading % summary", "% DT loading summary", "Billing & collection?", "What's the LT loss %?"):
+        assert bench.fast_path_key(q) == _words(q)
+    assert bench.fast_path_key("DT loading % summary") == bench.fast_path_key("% DT loading summary")
+
+
+def test_fast_path_wording_is_seen_not_held_out():
+    items = {i["id"]: i for i in bench.load_items()}
+    assert items["md-02"]["wording"] == "seen"      # 'DT loading % summary' runs '% DT loading summary' verbatim
+
+
+def test_pending_item_is_unverified_on_every_dimension():
+    dims = {"intent": {"result": "fail"}, "routing": {"result": "pass"}, "sql": {"result": "unverified"}}
+    out = bench.pending_dims({"pending": "Low PF vs clarify"}, dims)
+    assert {d["result"] for d in out.values()} == {"unverified"} and set(out) == set(dims)
+    assert bench.pending_dims({}, dims) is dims
+    items = {i["id"]: i for i in bench.load_items()}
+    assert items["pf-12"].get("pending") and not items["pf-12"]["expect"]

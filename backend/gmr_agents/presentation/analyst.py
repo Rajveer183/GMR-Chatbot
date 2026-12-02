@@ -384,6 +384,53 @@ def headline_column(df: pd.DataFrame | None) -> tuple[str, list[str]] | None:
     return None
 
 
+def overall_and_parts(sql: str | None, df: pd.DataFrame | None) -> str:
+    """A one-row result whose SQL has one COUNT / SUM and the same aggregate FILTERed two or more times: the plain
+    column is the overall figure and the FILTERed ones are its parts. Said by code because nothing else says it --
+    result_facts needs 2+ rows. 2 Dec: 'Hidden outage pockets' ran the card's own verified SQL (meters_flagged
+    709,842 + four per-check counts) and the answer headlined hidden_power_events (113,002). How the parts relate
+    to the overall (overlap / exact split / partial) is computed from the row; which figure leads stays the
+    writer's call -- 'how many meters are pending SAT?' asks for a part whose column name it does not use."""
+    if not sql or not isinstance(df, pd.DataFrame) or len(df) != 1:
+        return ""
+    try:
+        import sqlglot
+        from sqlglot import exp
+        tree = sqlglot.parse_one(str(sql), dialect="presto" if re.search(r"\bhes_(gold|silver)\.", str(sql)) else "postgres")
+    except Exception:  # noqa: BLE001
+        return ""
+    if not isinstance(tree, exp.Select) or tree.args.get("group"):
+        return ""
+    groups: dict[str, dict[str, list[str]]] = {}
+    for e in tree.expressions:
+        inner = e.this if isinstance(e, exp.Alias) else e
+        filtered = isinstance(inner, exp.Filter)
+        agg = inner.this if filtered else inner
+        if not isinstance(agg, (exp.Count, exp.Sum)) or (not filtered and agg.find(exp.Filter)):
+            continue
+        groups.setdefault(agg.sql(), {"plain": [], "parts": []})["parts" if filtered else "plain"].append(e.alias_or_name)
+    lines = []
+    row = df.iloc[0]
+    for g in groups.values():
+        if len(g["plain"]) != 1 or len(g["parts"]) < 2 or not all(c in df.columns for c in g["plain"] + g["parts"]):
+            continue
+        overall, parts = g["plain"][0], g["parts"]
+        total = pd.to_numeric(pd.Series([row[overall]]), errors="coerce").iloc[0]
+        vals = pd.to_numeric(pd.Series([row[c] for c in parts]), errors="coerce")
+        if pd.isna(total) or vals.isna().any():
+            continue
+        s = float(vals.sum())
+        how = ("they OVERLAP (one item can be in several parts), so never add them up -- their sum is not the overall"
+               if s > float(total) + 0.5 else
+               "together they split it exactly" if abs(s - float(total)) <= 0.5 else
+               "together they cover only part of it")
+        lines.append(f"- OVERALL vs PARTS (from the SQL): {overall} is the overall figure; {', '.join(parts)} are the "
+                     f"same count limited to one part each -- {how}. A question about the whole is answered with "
+                     f"{overall}, a question about one part (in any words) with that part; never present a part as "
+                     "the whole.")
+    return "\n".join(lines)
+
+
 def _total_row_lines(df: pd.DataFrame, rows: pd.DataFrame, is_total: pd.Series, labels: list, numeric: list) -> list[str]:
     """One Total row: the overall figure, the breakdown items and each item's share of the Total."""
     # The overall figure is the Total row, never the item that shares the place's name: 'agra

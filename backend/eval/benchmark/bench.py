@@ -77,6 +77,12 @@ def norm(text: str | None) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w%&\s]", " ", str(text or "").lower())).strip()
 
 
+def fast_path_key(text: str | None) -> str:
+    """The verified-SQL fast path's own wording key (agents/sql_writer/agent.py _words): '%' and '&' are dropped
+    there, so 'DT loading % summary' runs the '% DT loading summary' example verbatim -- it is SEEN, not held-out."""
+    return " ".join(re.findall(r"[a-z0-9']+", str(text or "").lower()))
+
+
 def category_for(tables: set[tuple[str, str]]) -> str:
     names = sorted(t for _, t in tables if t not in G.HELPER_TABLES) or sorted(t for _, t in tables)
     for cat, rx in _CATEGORY_RULES:
@@ -100,6 +106,7 @@ def load_items(with_examples: bool = False) -> list[dict]:
     examples = _examples()
     by_first = {norm(e["q"][0]): e for e in examples}
     all_wordings = {norm(q) for e in examples for q in (e.get("q") or []) + ([e["suggest"]] if e.get("suggest") else [])}
+    fast_keys = {fast_path_key(e["q"][0]) for e in examples if e.get("q")}
     with open(os.path.join(HERE, "benchmark.yaml"), encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)["items"]
     items, seen_ids, turns = [], set(), Counter()
@@ -125,7 +132,8 @@ def load_items(with_examples: bool = False) -> list[dict]:
         if it.get("chain"):
             it["turn"] = turns[it["chain"]]
             turns[it["chain"]] += 1
-        it["wording"] = "seen" if norm(it["q"]) in all_wordings else "held_out"
+        it["wording"] = ("seen" if norm(it["q"]) in all_wordings or fast_path_key(it["q"]) in fast_keys
+                         else "held_out")
         it["source"] = "benchmark"
         items.append(it)
     if with_examples:
@@ -400,6 +408,7 @@ def grade_answers(items: list[dict], answers: list[dict], run_sql: SqlRunner | N
                             same_day=str(rec.get("at") or "")[:10] == today)
         if live and len(live) == 3 and live[2]:  # re-check KPI with the extra queries' cells too
             dims = _kpi_with_extras(it, dims, ref, live)
+        dims = pending_dims(it, dims)
         graded.append({
             "id": it["id"], "category": it["category"], "tier": it["tier"], "wording": it["wording"],
             "source": it["source"], "truth_status": it["truth"]["status"], "q": it["q"],
@@ -409,6 +418,14 @@ def grade_answers(items: list[dict], answers: list[dict], run_sql: SqlRunner | N
             "dims": dims,
         })
     return graded
+
+
+def pending_dims(it: dict, dims: dict) -> dict:
+    """An item whose correct behaviour waits on a business decision (`pending: <why>` in benchmark.yaml) has no
+    expected answer yet: every dimension is `unverified`, never pass or fail."""
+    if not it.get("pending"):
+        return dims
+    return {d: {"result": "unverified", "why": f"pending business decision: {it['pending']}"} for d in dims}
 
 
 def _kpi_with_extras(it: dict, dims: dict, ref, live) -> dict:
