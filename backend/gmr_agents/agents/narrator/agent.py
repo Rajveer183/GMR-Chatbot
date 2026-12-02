@@ -52,6 +52,8 @@ def answer_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     written = WR._write_answer(ps, triage, plan, result, extras)
     ps.update(kpis=blocks["kpis"], charts=blocks["charts"], tables=blocks["tables"], summary=written["summary"],
               insights=written["insights"], followups=written["followups"], refused=False,
-              narration_source=written["source"])
+              narration_source=written["source"],
+              # questions.jsonl evidence only (ops/answer_evidence.py); not part of the API response
+              kpi_meta=blocks.get("kpi_meta") or [], extra_results=[ex.get("result") for ex in extras])
     return {"status": "answered", "summary": written["summary"], "insights": written["insights"],
             "followups": written["followups"], "refused": False, "step_count": _tick(state)}

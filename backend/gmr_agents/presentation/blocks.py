@@ -25,6 +25,13 @@ def _label(plan: dict, col: str) -> str:
     return plan["labels"].get(col) or col.replace("_", " ").title()
 
 
+def _row_labels(df: pd.DataFrame, row: pd.Series) -> dict[str, str]:
+    """The text cells of the row a tile was read from ({'zone': 'Agra'} / {'project': 'Total'}): its grouping."""
+    return {str(c): str(row[c])[:80] for c in df.columns
+            if not pd.api.types.is_numeric_dtype(df[c]) and row[c] is not None and not (
+                not isinstance(row[c], (list, dict)) and pd.isna(row[c]))}
+
+
 def _number(v: Any) -> float | None:
     n = pd.to_numeric(v, errors="coerce")
     return None if pd.isna(n) else float(n)
@@ -374,9 +381,12 @@ def _build_chart(plan: dict, df: pd.DataFrame) -> dict | None:
 def _blocks(plan: dict, result: dict) -> dict:
     df: pd.DataFrame = result.get("result")
     if not isinstance(df, pd.DataFrame) or df.empty:
-        return {"kpis": [], "charts": [], "tables": []}
+        return {"kpis": [], "charts": [], "tables": [], "kpi_meta": []}
     display = plan["display"]
     kpis = []
+    # One entry per tile, same order: the column it shows and which row(s) it was read from. Logged only
+    # (ops/answer_evidence.py -> questions.jsonl, P1-2); never sent to the UI, so the tiles stay as they were.
+    kpi_meta: list[dict] = []
     # A forecast lists the actual months and then the projected one: the tile is the projection, not the
     # first actual month (seen live 10 Nov: 'low PF meters in September' showed June's 585,748).
     head, head_label = df.iloc[0], ""
@@ -401,6 +411,10 @@ def _blocks(plan: dict, result: dict) -> dict:
             kpis.append({"label": label, "value": value if value is not None else 0.0,
                          "formatted_value": format_number(value) if value is not None else _cell(head[alias]),
                          "unit": None})
+            kpi_meta.append({"column": alias, "source": "plan_metric", "null": value is None,
+                             "row_basis": ("sum_of_periods" if additive else "projected_row" if head_label
+                                           else "single_row" if len(df) == 1 else "first_row"),
+                             "grouping": {} if additive or len(df) == 1 else _row_labels(df, head)})
     # A one-row answer of a few figures (a home-page module headline) reads as cards, like the
     # dashboard's tiles, even when the planner named none.
     if not kpis and len(df) == 1 and len(df.columns) <= 6:
@@ -409,6 +423,8 @@ def _blocks(plan: dict, result: dict) -> dict:
             kpis.append({"label": _label(plan, alias), "value": value if value is not None else 0.0,
                          "formatted_value": format_number(value) if value is not None else _cell(df.iloc[0][alias]),
                          "unit": None})
+            kpi_meta.append({"column": alias, "source": "one_row", "row_basis": "single_row", "grouping": {},
+                             "null": value is None})
     # A breakdown with a 'Total' row leads with that row's figures as cards -- the dashboard's
     # headline tiles over its charts (the figures are the query's own, nothing is derived).
     if not kpis and len(df) > 1:
@@ -423,6 +439,8 @@ def _blocks(plan: dict, result: dict) -> dict:
                     kpis.append({"label": f"Overall {_label(plan, alias)}" if "total" not in _label(plan, alias).lower()
                                  else _label(plan, alias), "value": value, "formatted_value": format_number(value),
                                  "unit": None})
+                kpi_meta.append({"column": alias, "source": "total_row", "row_basis": "total_row",
+                                 "grouping": _row_labels(df, row), "null": False})
     # A chart the rows cannot make is left out, never the answer: seen live 27 Oct, 'How can we
     # shrink the Review bucket fastest?' failed in pivot_table and the user got an error.
     try:
@@ -459,4 +477,4 @@ def _blocks(plan: dict, result: dict) -> dict:
         tables.append({"id": "primary_table", "title": plan.get("table_title") or "Result", "heading": None,
                        "columns": cols, "rows": rows, "page": 1, "page_size": _TABLE_ROWS, "total_rows": total,
                        "has_next": total > len(shown), "has_previous": False})
-    return {"kpis": kpis, "charts": charts, "tables": tables}
+    return {"kpis": kpis, "charts": charts, "tables": tables, "kpi_meta": kpi_meta}

@@ -190,21 +190,53 @@ def labelled_figures(text: str, known: list[str]) -> list[dict]:
 
 
 def parse_tiles(kpis: list | None, known: list[str]) -> list[dict]:
-    """Logged tiles 'Label: value' -> {label, value, half, metric}. The tile's metric comes from its name (the
-    column it shows), else from the lexicon."""
+    """Logged tiles -> {label, value, half, metric}. Old records: 'Label: value' strings, the metric from the
+    label (the column it shows), else the lexicon. P1-2 records (`kpi_tiles`): dicts carrying the tile's own
+    `column` (and `metric_id` when the runtime had an authoritative one), so the metric is read, not guessed."""
     out = []
     for t in kpis or []:
+        col = None
         if isinstance(t, dict):
-            label, raw = str(t.get("label") or ""), str(t.get("formatted_value") or t.get("value") or "")
+            label, col = str(t.get("label") or ""), t.get("column")
+            if "column" in t and t.get("value") is None:
+                continue  # the evidence says the value was missing (the tile showed a placeholder)
+            raw = str(t.get("formatted_value") if t.get("formatted_value") not in (None, "") else t.get("value") or "")
         else:
             label, _, raw = str(t).rpartition(": ")
         m = _NUM.search(raw)
         if not label or not m:
             continue
         value, half = _value(m.group(1), m.group(2) or "")
+        if col is not None:
+            metric = (t.get("metric_id") if t.get("metric_id") in known else None) or column_metric(str(col), known)
+        else:
+            metric = column_metric(label, known) or phrase_metric(label, known)
         out.append({"label": label, "value": value, "half": half, "pct": "%" in raw or "%" in label,
-                    "metric": column_metric(label, known) or phrase_metric(label, known)})
+                    "metric": metric, **({"column": str(col)} if col is not None else {})})
     return out
+
+
+def logged_tiles(rec: dict) -> list | None:
+    """The tiles a record logged: structured `kpi_tiles` (P1-2) when present, else the 'Label: value' `kpis`
+    strings (R19), else None (logged before 2 Dec 16:10)."""
+    if rec.get("kpi_tiles") is not None:
+        return rec["kpi_tiles"]
+    return rec.get("kpis")
+
+
+def logged_frames(rec: dict) -> tuple[tuple[list[dict], list[str]] | None, list[tuple[list[dict], list[str]]]]:
+    """(main result, extra results) as (rows, columns) from the record's own logged evidence (P1-2), only when the
+    logged result is COMPLETE (every row and column kept) -- else (None, []) and the grader re-runs the SQL.
+    An incomplete extra result makes the whole set unusable: a figure from a missing row would read as unsupported."""
+    res = rec.get("result")
+    if not isinstance(res, dict) or not res.get("complete") or not isinstance(res.get("rows"), list):
+        return None, []
+    extras = []
+    for x in rec.get("extra_results") or []:
+        if not isinstance(x, dict) or not x.get("complete"):
+            return None, []
+        extras.append((x.get("rows") or [], x.get("columns") or []))
+    return (res["rows"], res.get("columns") or []), extras
 
 
 def _close(a: float, b: float, half: float) -> bool:
@@ -334,8 +366,11 @@ def grade_unsupported(rec: dict, live_frames: list | None, tiles: list[dict]) ->
 def grade_metrics(item: dict, rec: dict, *, live: tuple[list[dict], list[str]] | None,
                   live_extra: list[tuple[list[dict], list[str]]] | None = None,
                   ref: tuple[list[dict], list[str]] | None, ref_verified: bool, same_day: bool,
-                  comps: list[dict] | None = None) -> dict[str, dict]:
-    """Verdict per metric dimension. `live` / `ref` = (rows, columns) re-run now, None when not available."""
+                  comps: list[dict] | None = None, live_logged: bool = False) -> dict[str, dict]:
+    """Verdict per metric dimension. `ref` = (rows, columns) re-run now; `live` = the answer's own result, re-run
+    now, or -- `live_logged` -- its logged evidence from the moment it was answered (P1-2), which never goes
+    stale: checks against it hold on any later day. None when not available."""
+    live_fresh = same_day or live_logged
     comps = compositions() if comps is None else comps
     known = metric_ids(comps)
     out: dict[str, dict] = {}
@@ -344,15 +379,15 @@ def grade_metrics(item: dict, rec: dict, *, live: tuple[list[dict], list[str]] |
         out[dim] = {"result": result, "why": why}
 
     exp = item.get("expect") or {}
-    has_tiles = rec.get("kpis") is not None
-    tiles = parse_tiles(rec.get("kpis"), known) if has_tiles else []
+    has_tiles = logged_tiles(rec) is not None
+    tiles = parse_tiles(logged_tiles(rec), known) if has_tiles else []
     narrative = "\n".join([str(rec.get("summary") or "")] + [str(x) for x in rec.get("insights") or []])
     figs = labelled_figures(narrative, known)
 
     # ---- generic dimensions
     put(*(("grouping",) + grade_grouping(live, ref)))
     live_frames = None if live is None else [live] + list(live_extra or [])
-    if not same_day and live_frames is not None:
+    if not live_fresh and live_frames is not None:
         put("unsupported", "stale", "answer from an earlier day; its result has moved")
     else:
         put(*(("unsupported",) + grade_unsupported(rec, live_frames, tiles)))
@@ -422,7 +457,7 @@ def grade_metrics(item: dict, rec: dict, *, live: tuple[list[dict], list[str]] |
             return "n/a", "no figure shown under these names"
         if not (set(basis) & set(members)):
             return "unverified", "no result holds the composition's columns to check figures against"
-        if not same_day:
+        if not (same_day if basis is ref_basis else live_fresh):
             return "stale", "answer from an earlier day; the values have moved"
         bad, ok = [], 0
         for where, metric, value, half, text in rows:

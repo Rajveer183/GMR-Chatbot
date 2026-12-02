@@ -293,6 +293,24 @@ PREWARM_SETTLE_SECONDS = _float("PREWARM_SETTLE_SECONDS") # a new version must s
 # and logs high-severity alerts. Optional setting: on unless DAILY_DIGEST_ENABLED=0.
 DAILY_DIGEST_ENABLED = os.environ.get("DAILY_DIGEST_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
 
+# --- Answer evidence in questions.jsonl (gmr_agents/ops/answer_evidence.py) ---
+# Size limits for what each logged answer keeps so it can be graded later without re-running SQL (P1-2).
+# Optional settings with built-in defaults; 0 turns that part off.
+def _opt_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+LOG_SUMMARY_MAX_CHARS = _opt_int("LOG_SUMMARY_MAX_CHARS", 8000)   # answer text (was a fixed 500)
+LOG_MAX_TILES = _opt_int("LOG_MAX_TILES", 24)                     # KPI tiles (was a fixed 6)
+LOG_MAX_INSIGHTS = _opt_int("LOG_MAX_INSIGHTS", 12)               # insight lines, each up to LOG_INSIGHT_MAX_CHARS
+LOG_INSIGHT_MAX_CHARS = _opt_int("LOG_INSIGHT_MAX_CHARS", 1000)
+LOG_RESULT_MAX_ROWS = _opt_int("LOG_RESULT_MAX_ROWS", 60)         # result rows kept (Total rows always kept)
+LOG_RESULT_MAX_COLS = _opt_int("LOG_RESULT_MAX_COLS", 24)
+LOG_CELL_MAX_CHARS = _opt_int("LOG_CELL_MAX_CHARS", 120)
+LOG_EVIDENCE_MAX_BYTES = _opt_int("LOG_EVIDENCE_MAX_BYTES", 40000)  # whole evidence block; rows dropped first
+
 # --- Redis (shared/redis_client.py) -------------------------------------------
 # Optional cache/session/rate-limit layer -- REDIS_HOST="" or Redis unreachable both
 # degrade to the existing local-file / in-memory logic (redis_client.available()).

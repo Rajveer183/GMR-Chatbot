@@ -18,9 +18,31 @@ log = logging.getLogger("gmr_agents.llm_pipeline")  # same logger name as before
 
 
 def kpi_log(kpis) -> list[str]:
-    """The KPI tiles as 'Label: value' strings for questions.jsonl (at most 6; eval/benchmark/grade.py reads them)."""
+    """The KPI tiles as 'Label: value' strings for questions.jsonl (eval/benchmark/grade.py reads them). At most
+    config.LOG_MAX_TILES (was a fixed 6 until P1-2); the structured tiles are `kpi_tiles` (ops/answer_evidence.py)."""
+    tiles = [k for k in (kpis or []) if isinstance(k, dict)]
     return [f"{k.get('label')}: {k.get('formatted_value') or k.get('value')}"
-            for k in (kpis or [])[:6] if isinstance(k, dict)]
+            for k in tiles[:config.LOG_MAX_TILES or None]]
+
+
+def log_text(text) -> str:
+    """Answer text for questions.jsonl, capped at config.LOG_SUMMARY_MAX_CHARS (was a fixed 500 until P1-2)."""
+    text = str(text or "")
+    return text[:config.LOG_SUMMARY_MAX_CHARS] if config.LOG_SUMMARY_MAX_CHARS else text
+
+
+def _evidence(state: dict) -> dict:
+    """Structured answer evidence (ops/answer_evidence.py) + the time it took. Never raises."""
+    t0 = time.perf_counter()
+    try:
+        from gmr_agents.ops import answer_evidence
+        block = answer_evidence.build(state)
+    except Exception:  # noqa: BLE001
+        log.warning("[%s] answer evidence skipped", state.get("trace_id"), exc_info=True)
+        block = {}
+    if block:
+        block["evidence_ms"] = round((time.perf_counter() - t0) * 1000, 2)
+    return block
 
 
 def run_agent(question: str, *, prior_questions: list[str] | None = None, prior_turns: list[dict] | None = None,
@@ -93,7 +115,7 @@ def run_agent(question: str, *, prior_questions: list[str] | None = None, prior_
         "domain": state.get("agent"), "topics": triage.get("topics"), "tables": plan.get("tables"),
         "sql": plan.get("sql"), "extra_sql": plan.get("extra_sql"), "reasoning": plan.get("reasoning"),
         "rows": state.get("row_count"),
-        "refused": bool(state.get("refused")), "summary": (state.get("summary") or "")[:500], "error": error,
+        "refused": bool(state.get("refused")), "summary": log_text(state.get("summary")), "error": error,
         # The KPI tiles the user saw (R19/R23, 2 Dec): eval/benchmark/grade.py reads them; without them a figure
         # shown only in a tile, or a whole-vs-part headline, cannot be graded after the day's data moves on.
         "kpis": kpi_log(state.get("kpis")),
@@ -103,6 +125,9 @@ def run_agent(question: str, *, prior_questions: list[str] | None = None, prior_
         "cached_tokens": sum(c.get("cached_tokens") or 0 for c in calls),
         "steps": state["trace"], "graph": state.get("graph"), "security": state.get("security"),
         "termination": termination_reason(state), "execution": state.get("execution"),
+        # P1-2: structured tiles (with their columns), headline figures, whole/part relations, bounded result
+        # rows and insights -- so the answer can be graded later on its own evidence (eval/benchmark).
+        **_evidence(state),
     })
     log.info("[%s] DONE   %7.1fms  agent=%s refused=%s models=%s", tid, total_ms, state.get("agent"),
              state.get("refused"), ",".join(ok_models))

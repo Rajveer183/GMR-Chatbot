@@ -71,6 +71,7 @@ from gmr_agents.presentation import feeder_compare
 from gmr_agents.resolvers import language, multi_question
 from gmr_agents.guards import content_safety
 from gmr_agents.llm_pipeline import run_agent
+from gmr_agents.supervisor.run import kpi_log, log_text
 from gmr_agents.catalog import business_rules
 from gmr_agents.catalog.catalog import MAX_CACHE_AGE_SECONDS, get_catalog
 
@@ -528,7 +529,7 @@ def _switch_language(question: str, previous: dict, target: str, trace_id: str, 
         "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
         "trace_id": trace_id, "session_id": session_id, "question": question, "kind": "language_switch",
         "source_trace_id": (previous["response"].get("debug") or {}).get("trace_id"),
-        "refused": bool(response.get("refused")), "summary": str(response.get("summary") or "")[:500],
+        "refused": bool(response.get("refused")), "summary": log_text(response.get("summary")),
         "total_ms": ms, "execution": {"latency_ms": ms, "ttft_ms": ms, "db_queries": 0, "termination": "LANGUAGE_SWITCH"}})
     return response, dict(previous.get("context") or {})
 
@@ -569,7 +570,7 @@ def _report_answer(question: str, trace_id: str, session_id: str, t0: float, emi
         "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
         "trace_id": trace_id, "session_id": session_id, "question": question, "kind": "report", "domain": "wfm",
         "sql": built["sql"], "extra_sql": built["extra_sql"], "rows": sum(len(t["rows"]) for t in tables),
-        "refused": False, "summary": built["summary"][:500], "total_ms": ms, "llm_calls": 0, "tokens": 0,
+        "refused": False, "summary": log_text(built["summary"]), "total_ms": ms, "llm_calls": 0, "tokens": 0,
         "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": 0, "input_tokens": 0, "output_tokens": 0,
                       "db_queries": len(built["extra_sql"]) + 2, "estimated_cost_usd": 0.0, "termination": "REPORT"}})
     log.info("[%s] REPORT %s in %.0fms", trace_id, built["title"], ms)
@@ -608,7 +609,7 @@ def _feeder_compare_answer(question: str, req: dict, trace_id: str, session_id: 
         "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
         "trace_id": trace_id, "session_id": session_id, "question": question, "kind": "feeder_compare",
         "domain": "mdm", "sql": built["sql"], "extra_sql": built["extra_sql"],
-        "rows": sum(len(t["rows"]) for t in built["tables"]), "refused": False, "summary": built["summary"][:500],
+        "rows": sum(len(t["rows"]) for t in built["tables"]), "refused": False, "summary": log_text(built["summary"]),
         "total_ms": ms, "llm_calls": 0, "tokens": 0,
         "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": 0, "input_tokens": 0, "output_tokens": 0,
                       "db_queries": 1 + len(built["extra_sql"]) + (1 if built.get("sql") else 0),
@@ -711,7 +712,7 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
             "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
             "trace_id": trace_id, "session_id": session_id, "question": question, "kind": "safety_block",
             "safety": {"reason": safety["reason"], "hits": safety["hits"]},
-            "refused": True, "summary": safety["reply"][:500], "total_ms": ms, "llm_calls": 0, "tokens": 0,
+            "refused": True, "summary": log_text(safety["reply"]), "total_ms": ms, "llm_calls": 0, "tokens": 0,
             "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": 0, "input_tokens": 0, "output_tokens": 0,
                           "db_queries": 0, "estimated_cost_usd": 0.0, "termination": "SAFETY_BLOCKED"}})
     elif restyled is not None or recapped is not None:
@@ -729,7 +730,7 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
         append_jsonl("questions", {
             "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
             "trace_id": trace_id, "session_id": session_id, "question": question, "kind": kind,
-            "refused": False, "summary": str(response.get("summary") or "")[:500], "total_ms": ms,
+            "refused": False, "summary": log_text(response.get("summary")), "total_ms": ms,
             "llm_calls": int(kind == "reshape"),
             "tokens": 0, "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": int(kind == "reshape"), "input_tokens": 0,
                                        "output_tokens": 0, "db_queries": 0, "estimated_cost_usd": 0.0,
@@ -741,6 +742,7 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
     elif cached is not None:
         # Same question, same data refresh, same training, same day: replay the stored LLM answer.
         response, context = cached["response"], cached["context"]
+        replayed_trace = (response.get("debug") or {}).get("trace_id")  # the answer this replays (its log record)
         response["debug"] = {**(response.get("debug") or {}), "trace_id": trace_id, "cached": True,
                              "total_ms": round((time.perf_counter() - t0) * 1000, 1)}
         state = {"resolved_question": (response.get("debug") or {}).get("resolved_question")}
@@ -751,7 +753,8 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
         append_jsonl("questions", {
             "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
             "trace_id": trace_id, "session_id": session_id, "question": question, "cached": True,
-            "refused": bool(response.get("refused")), "summary": str(response.get("summary") or "")[:500],
+            "source_trace_id": replayed_trace, "kpis": kpi_log(response.get("kpis")),
+            "refused": bool(response.get("refused")), "summary": log_text(response.get("summary")),
             "total_ms": ms, "llm_calls": 0, "tokens": 0,
             "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": 0, "input_tokens": 0, "output_tokens": 0,
                           "tool_calls": 0, "db_queries": 0, "estimated_cost_usd": 0.0, "termination": "CACHE_HIT"}})
@@ -778,7 +781,7 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
         append_jsonl("questions", {
             "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
             "trace_id": trace_id, "session_id": session_id, "question": question, "cached": False,
-            "refused": False, "summary": got["summary"][:500], "total_ms": ms, "llm_calls": 0, "tokens": 0,
+            "refused": False, "summary": log_text(got["summary"]), "total_ms": ms, "llm_calls": 0, "tokens": 0,
             "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": 0, "input_tokens": 0, "output_tokens": 0,
                           "tool_calls": 0, "db_queries": 0, "estimated_cost_usd": 0.0, "termination": "MEMORY"}})
     else:
@@ -1075,6 +1078,9 @@ def history(limit: int = 50, offset: int = 0, q: str | None = None, session_id: 
     items = [{k: r.get(k) for k in ("at", "trace_id", "session_id", "question", "resolved_question", "kind", "domain",
                                     "topics", "rows", "refused", "error", "total_ms", "models", "llm_calls",
                                     "tokens", "summary")} for r in records[offset: offset + limit]]
+    for it in items:  # the log keeps the whole answer since P1-2; this list stays the 500-character preview it was
+        if isinstance(it.get("summary"), str):
+            it["summary"] = it["summary"][:500]
     return {"total": len(records), "offset": offset, "items": items}
 
 

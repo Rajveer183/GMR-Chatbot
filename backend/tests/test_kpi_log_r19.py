@@ -11,8 +11,12 @@ def test_kpi_log_formats_tiles():
 
 
 def test_kpi_log_caps_and_handles_none():
+    # P1-2: the fixed cap of 6 lost tiles; the cap is now config.LOG_MAX_TILES (default 24)
+    from shared import config
     assert kpi_log(None) == []
-    assert len(kpi_log([{"label": f"k{i}", "formatted_value": str(i)} for i in range(10)])) == 6
+    assert len(kpi_log([{"label": f"k{i}", "formatted_value": str(i)} for i in range(10)])) == 10
+    many = [{"label": f"k{i}", "formatted_value": str(i)} for i in range(config.LOG_MAX_TILES + 5)]
+    assert len(kpi_log(many)) == config.LOG_MAX_TILES
 
 
 def test_grader_reads_logged_tiles():

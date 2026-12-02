@@ -45,6 +45,7 @@ os.chdir(BACKEND)
 import yaml  # noqa: E402
 
 import grade as G  # noqa: E402
+import metrics as M  # noqa: E402
 
 RUNS = os.path.join(HERE, "runs")
 HISTORY = os.path.join(HERE, "history.jsonl")
@@ -211,7 +212,10 @@ def manifest(kind: str, items: list[dict], extra: dict | None = None) -> dict:
 
 _LOG_FIELDS = ("at", "trace_id", "session_id", "question", "resolved_question", "kind", "followup", "language",
                "domain", "topics", "tables", "sql", "extra_sql", "rows", "refused", "summary", "error", "termination",
-               "models", "tokens", "total_ms", "cached", "steps")
+               "models", "tokens", "total_ms", "cached", "steps", "source_trace_id")
+# P1-2 structured evidence (absent on older records; the grader handles both)
+_EVIDENCE_FIELDS = ("evidence_v", "kpi_tiles", "figures", "relations", "result", "extra_results", "insights",
+                    "filters", "group_by")
 
 
 def _slim(rec: dict) -> dict:
@@ -221,6 +225,9 @@ def _slim(rec: dict) -> dict:
     out["extra_sql"] = [s if isinstance(s, str) else (s or {}).get("sql") for s in rec.get("extra_sql") or []]
     if "kpis" in rec:  # R19 tiles; absent on records logged before 2 Dec 16:10 (graded `unverified`, never empty)
         out["kpis"] = rec["kpis"]
+    for k in _EVIDENCE_FIELDS:
+        if k in rec:
+            out[k] = rec[k]
     return out
 
 
@@ -250,8 +257,11 @@ def harvest_logs(items: list[dict], since: str) -> tuple[list[dict], dict]:
             by_wording.setdefault(norm(it["q"]), it)
     latest: dict[str, tuple[dict, dict]] = {}
     original: dict[str, dict] = {}  # wording -> latest NON-cached answer at any time (what a cache hit replays)
+    by_trace: dict[str, dict] = {}  # trace -> non-cached answer: a P1-2 cache hit names the answer it replays
     total = answered_sql = matched_answers = 0
     for rec in read_log(None):
+        if rec.get("sql") and not rec.get("cached"):
+            by_trace[str(rec.get("trace_id"))] = rec
         if rec.get("sql") and not rec.get("cached") and str(rec.get("at") or "") < since:
             original[norm(rec.get("question"))] = rec
     for rec in read_log(since):
@@ -264,11 +274,18 @@ def harvest_logs(items: list[dict], since: str) -> tuple[list[dict], dict]:
         it = by_wording.get(norm(rec.get("question")))
         if it:
             matched_answers += 1
-            if rec.get("cached") and not rec.get("sql") and norm(rec.get("question")) in original:
+            exact = by_trace.get(str(rec.get("source_trace_id"))) if rec.get("cached") else None
+            if rec.get("cached") and not rec.get("sql") and exact is not None:
+                # the replayed answer itself: its evidence is what this replay showed (same response object)
+                rec = {**exact, "at": rec.get("at"), "summary": rec.get("summary"), "cached": True,
+                       "cached_from": exact.get("trace_id")}
+            elif rec.get("cached") and not rec.get("sql") and norm(rec.get("question")) in original:
+                # older cache hits name no source: the latest answer of the same wording, whose tiles / evidence
+                # may be another run's -- not carried over
                 src = original[norm(rec.get("question"))]
-                rec = {**{k: v for k, v in src.items() if k != "kpis"}, "at": rec.get("at"),
-                       "summary": rec.get("summary"), "cached": True, "cached_from": src.get("trace_id"),
-                       **({"kpis": rec["kpis"]} if "kpis" in rec else {})}
+                rec = {**{k: v for k, v in src.items() if k != "kpis" and k not in _EVIDENCE_FIELDS},
+                       "at": rec.get("at"), "summary": rec.get("summary"), "cached": True,
+                       "cached_from": src.get("trace_id"), **({"kpis": rec["kpis"]} if "kpis" in rec else {})}
             prev = latest.get(it["id"])
             if not (prev and not prev[1].get("cached") and rec.get("cached")):  # a fresh answer beats a replay
                 latest[it["id"]] = (it, rec)
@@ -397,6 +414,8 @@ def grade_answers(items: list[dict], answers: list[dict], run_sql: SqlRunner | N
         live_err = ref_err = None
         extra_frames = []
         wants_result = G.observed_intent(rec) == "data" and (it["expect"].get("intent", "data") == "data")
+        main_logged, extra_logged = M.logged_frames(rec)   # P1-2: the answer's own result as it was then
+        logged = (main_logged, extra_logged) if main_logged is not None else None
         # The live SQL is re-run even without a reference: the metric dimensions check the answer's labels and
         # figures against its own result (P1-1). Without a reference the R12 result dimensions stay unverified.
         if run_sql and wants_result:
@@ -415,7 +434,8 @@ def grade_answers(items: list[dict], answers: list[dict], run_sql: SqlRunner | N
             else:
                 live_err = "no SQL in the answer"
         dims = G.grade_item(it, rec, live=live[:2] if live else None, ref=ref, live_error=live_err, ref_error=ref_err,
-                            same_day=str(rec.get("at") or "")[:10] == today, live_extra=extra_frames)
+                            same_day=str(rec.get("at") or "")[:10] == today, live_extra=extra_frames,
+                            logged=logged)
         if live and len(live) == 3 and live[2]:  # re-check KPI with the extra queries' cells too
             dims = _kpi_with_extras(it, dims, ref, live)
         dims = pending_dims(it, dims)
@@ -424,6 +444,7 @@ def grade_answers(items: list[dict], answers: list[dict], run_sql: SqlRunner | N
             "source": it["source"], "truth_status": it["truth"]["status"], "q": it["q"],
             "at": rec.get("at"), "trace_id": rec.get("trace_id"), "path": G.answer_path(rec),
             "observed_intent": G.observed_intent(rec), "termination": rec.get("termination"),
+            "evidence": "logged" if logged is not None else ("re-run" if live else "none"),
             "models": rec.get("models"), "sql": rec.get("sql"), "summary": str(rec.get("summary") or "")[:400],
             "dims": dims,
         })

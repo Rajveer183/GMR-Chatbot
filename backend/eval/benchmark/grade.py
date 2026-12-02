@@ -335,10 +335,15 @@ def grade_item(item: dict, rec: dict, *, live: tuple[list[dict], list[str]] | No
                ref: tuple[list[dict], list[str]] | None = None, live_error: str | None = None,
                ref_error: str | None = None, same_day: bool = True,
                live_extra: list[tuple[list[dict], list[str]]] | None = None,
-               compositions: list[dict] | None = None) -> dict[str, dict]:
+               compositions: list[dict] | None = None,
+               logged: tuple[tuple[list[dict], list[str]], list[tuple[list[dict], list[str]]]] | None = None
+               ) -> dict[str, dict]:
     """Verdict per dimension for one benchmark item and the chatbot's record of its answer.
     `live` / `ref` = (rows, columns) of the live SQL and the reference SQL, both re-run now (None = not run).
-    `live_extra` = the answer's extra queries' results; `compositions` = declared whole/parts (default: rules)."""
+    `live_extra` = the answer's extra queries' results; `compositions` = declared whole/parts (default: rules).
+    `logged` = (main, extras) result evidence the record itself logged when it was answered (P1-2,
+    metrics.logged_frames): the metric dimensions grade against it instead of a re-run, on any day. The R12
+    dimensions keep comparing the re-run SQL with the reference, as before."""
     out = _grade_base(item, rec, live=live, ref=ref, live_error=live_error, ref_error=ref_error, same_day=same_day)
     if all(v["result"] == "excluded" for v in out.values()):
         for d in M.METRIC_DIMENSIONS:
@@ -350,9 +355,13 @@ def grade_item(item: dict, rec: dict, *, live: tuple[list[dict], list[str]] | No
             out[d] = {"result": "n/a", "why": ""}
         return out
     truth = item.get("truth") or {}
-    out.update(M.grade_metrics(item, rec, live=None if live_error else live, live_extra=live_extra,
+    if logged is not None:
+        m_live, m_extra = logged
+    else:
+        m_live, m_extra = (None if live_error else live), live_extra
+    out.update(M.grade_metrics(item, rec, live=m_live, live_extra=m_extra,
                                ref=None if ref_error else ref, ref_verified=truth.get("status") == "verified",
-                               same_day=same_day, comps=compositions))
+                               same_day=same_day, comps=compositions, live_logged=logged is not None))
     return out
 
 
