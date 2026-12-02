@@ -28,7 +28,10 @@ and the learning / proactive layer (from the logs only -- no LLM call, no DB que
     GET  /api/alerts                 regressions vs the last 7 days, SLO breaches, failing models,
                                      schema changes, stale sources
     GET  /api/insights/digest        daily digest (?format=md); also written to outputs/digests/
-    GET  /api/data/freshness         every source table's 'data up to' date
+    GET  /api/insights/observability agent-wise tokens, stage latency, P99, provider errors, SQL success, every
+                                     repair, business categories, measured vs unverified accuracy, trends
+                                     (?format=md|html)
+    GET  /api/data/freshness        every source table's 'data up to' date
     GET  /api/data/schema-changes    tables / columns added, removed, emptied or shrunk
     GET  /api/sessions/{id}/export   the conversation as Markdown / HTML / JSON
 
@@ -53,7 +56,7 @@ from datetime import datetime, timedelta, timezone
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -1332,6 +1335,25 @@ def current_alerts(hours: float = 24.0) -> dict:
 
     d = alerts.compute(max(1.0, min(hours, 24 * 7)))
     return {k: v for k, v in d.items() if not k.startswith("_")}
+
+
+@app.get("/api/insights/observability")
+def observability_report(hours: float = 168.0, format: str = "json"):
+    """Production observability (gmr_agents/ops/observability.py): agent-wise tokens, stage latency, P99,
+    provider errors, SQL success, every repair, business categories, measured vs unverified accuracy,
+    trends and window-over-window changes. Logs only -- never fails a chat request."""
+    from gmr_agents.ops import observability
+
+    try:
+        rep = observability.compute(max(1.0, min(hours, 24 * 60)))
+    except Exception as exc:
+        log.exception("observability report failed")
+        return JSONResponse({"error": f"observability report unavailable ({type(exc).__name__})"}, status_code=503)
+    if format == "md":
+        return Response(observability.to_markdown(rep), media_type="text/markdown; charset=utf-8")
+    if format == "html":
+        return Response(observability.to_html(rep), media_type="text/html; charset=utf-8")
+    return rep
 
 
 @app.get("/api/investigations")

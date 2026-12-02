@@ -11,6 +11,7 @@ Each check compares the last `hours` with the BASELINE_DAYS before it, so an ale
     cause_spike          one root cause (ops/learning.py) at least doubled its share
     new_failure          a failure signature seen >= 3 times now and never in the baseline
     latency_regression   P95 latency 30% above the baseline
+    token_regression     tokens per LLM-answered question 25% above the baseline
     slo_breach           an SLO_* target from .env is missed (ops/metrics.py)
     model_unhealthy      a model succeeds on fewer than 70% of its attempts
     low_satisfaction     users downvote more than 30% of the answers they rate
@@ -99,6 +100,20 @@ def _latency_alert(cur_qs: list[dict], base_qs: list[dict]) -> list[dict]:
     return []
 
 
+def _token_alert(cur_qs: list[dict], base_qs: list[dict]) -> list[dict]:
+    """Unexpected token growth: mean tokens of LLM-answered questions 25% above the baseline."""
+    def mean_tokens(qs: list[dict]) -> tuple[float | None, int]:
+        t = [q.get("tokens") or 0 for q in qs if not q.get("cached") and (q.get("llm_calls") or 0) > 0]
+        return (sum(t) / len(t) if t else None), len(t)
+
+    (c, nc), (b, nb) = mean_tokens(cur_qs), mean_tokens(base_qs)
+    if nc < MIN_QUESTIONS or nb < MIN_QUESTIONS or not c or not b or c <= b * 1.25:
+        return []
+    return [_alert("token_regression", "medium", f"Tokens per question {c:,.0f} (usual {b:,.0f})",
+                   "See /api/insights/observability agents + categories for where the growth is.",
+                   now=round(c), baseline=round(b))]
+
+
 def _slo_alerts(hours: float) -> list[dict]:
     from gmr_agents.ops import metrics
 
@@ -175,6 +190,7 @@ def compute(hours: float = 24.0) -> dict:
     models = learning.models([c for c in _read("llm_calls", cur_since) if c.get("trace_id") in traces])
     alerts: list[dict] = []
     for check in (lambda: _quality_alerts(cur, base, base_sigs), lambda: _latency_alert(cur_qs, base_qs),
+                  lambda: _token_alert(cur_qs, base_qs),
                   lambda: _slo_alerts(hours), lambda: _model_alerts(models),
                   lambda: _feedback_alerts(cur["feedback"]), lambda: _schema_alerts(hours), _stale_alerts):
         try:
