@@ -19,8 +19,8 @@ def test_headline_then_list_then_trailing_sentence():
     t = ("Productivity per technician per day in Kashi for August 2026 was 2.5 overall. "
          "By zone: VARANASI I 2.88, VARANASI II 2.84, AZAMGARH 2.08. AZAMGARH lags the other two.")
     assert c.layout(t).split("\n") == [
-        "Productivity per technician per day in Kashi for August 2026 was 2.5 overall.", "By zone:",
-        "• VARANASI I – 2.88", "• VARANASI II – 2.84", "• AZAMGARH – 2.08", "AZAMGARH lags the other two."]
+        "Productivity per technician per day in Kashi for August 2026 was 2.5 overall.", "", "By zone:",
+        "• VARANASI I – 2.88", "• VARANASI II – 2.84", "• AZAMGARH – 2.08", "", "AZAMGARH lags the other two."]
 
 
 def test_bracket_items_and_are_lead():

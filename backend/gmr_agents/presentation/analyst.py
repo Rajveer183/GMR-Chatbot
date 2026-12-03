@@ -507,8 +507,9 @@ def declared_parts(sql: str | None, df: pd.DataFrame | None, compositions: list[
                 f"{whole} = {comp.get('meaning') or 'the whole'}; "
                 + "; ".join(f"{p} = {m}" for p, m in parts.items()) + ". "
                 f"Which figure leads follows the QUESTION: if it names one part (in that part's words), lead with "
-                f"that part for the scope{per}; otherwise it asks for the whole -- lead with {whole} for the scope{per}, then "
-                f"its split. Never put a part's figure under the whole's name.")
+                f"that part for the scope{per}; otherwise it asks for the whole -- give {whole} for the scope{per} and leave the "
+                f"split to the table below the answer, unless the QUESTION asks for the split (detail / split / "
+                f"breakup). Never put a part's figure under the whole's name.")
         items = vals[~is_total]
         if group and is_total.sum() == 1 and len(items) >= 2:
             adds = abs(float(items[whole].sum()) - float(vals.loc[is_total, whole].iloc[0])) <= 0.5

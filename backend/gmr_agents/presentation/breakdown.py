@@ -3,7 +3,9 @@
 The writer's first sentence stays as the headline (the direct answer). Below it, one '• NAME – figure' bullet per
 row of a breakdown result (one row per zone / OEM / warehouse / month ...), the figures copied from the result the
 way the table shows them. A whole and its parts (installed not SAT = eligible pending + not yet due) read
-'• ETAH – 62,694 (37,545 eligible pending SAT, 25,149 not yet due)'. The writer's later sentences that only repeat
+'• ETAH – 62,694 (37,545 eligible pending SAT, 25,149 not yet due)' only when the question asks for the split
+(names a part, or 'detail' / 'split' / 'breakup'); else each bullet carries the whole and the table below
+keeps the parts (user, 3 Dec: summary shows what was asked, the rest stays in the table). The writer's later sentences that only repeat
 bullet figures go; a sentence with anything else (a total, a share, a reason) stays below the bullets.
 Code only -- no LLM call, no figure invented, every figure the writer wrote is still in the answer.
 """
@@ -68,6 +70,122 @@ def _name(v, is_month: bool, spans: dict | None) -> str:
     return f"{name} ({span})" if span else name
 
 
+# 'in detail', 'split', 'breakup', 'bifurcation': the user wants the parts of each figure, not only the whole.
+_SPLIT_ASK_RE = re.compile(r"\b(?:detail\w*|split\w*|break\s?-?\s?ups?|break\s?downs?|bifurcat\w*|segregat\w*|"
+                           r"components?|parts?|composition)\b", re.I)
+_STOP = frozenset("the a an of in on by for to and or not yet sat mi meters meter count total number no".split())
+
+
+def parts_asked(question: str, parts: list[str], labels: dict | None = None) -> bool:
+    """True when the question asks for the parts of a whole: a split word, or a part named in its own words
+    ('eligible', 'not yet due') -- words the whole's own name does not already carry."""
+    q = str(question or "")
+    if _SPLIT_ASK_RE.search(q):
+        return True
+    low = re.sub(r"[^a-z0-9 ]", " ", q.lower())
+    for c in parts:
+        words = [w for w in re.findall(r"[a-z]+", _words(c, labels or {}).lower()) if w not in _STOP and len(w) > 2]
+        if words and all(re.search(rf"\b{re.escape(w)}", low) for w in words):
+            return True
+    return False
+
+
+_SUFFIX_RE = re.compile(r"(?:ations?|ions?|ed|ing|es|s)$")
+
+
+def _stem(w: str) -> str:
+    return _SUFFIX_RE.sub("", w) if len(w) > 5 else w
+
+
+def _term_hit(w: str, qwords: set[str]) -> bool:
+    s = _stem(w)
+    return any(t == w or _stem(t) == s or (len(s) >= 4 and _stem(t).startswith(s)) or
+               (len(_stem(t)) >= 5 and s.startswith(_stem(t))) for t in qwords)
+
+
+# The user's word -> the column's word ('open complaints' is the open_tickets column).
+_SAME = {"complaint": "ticket", "complaints": "tickets", "installs": "installations", "install": "installation",
+         "percentage": "pct", "percent": "pct"}
+_UNIT_WORDS = frozenset("pct percent percentage per".split())
+
+
+def column_scores(df: pd.DataFrame, question: str, labels: dict | None = None) -> dict[str, int] | None:
+    """{figure column: how many of its label words the question names (0 = not named, or a word missing)}; None
+    when the question names none of them or asks for detail / a split -- then every column counts as asked."""
+    q = str(question or "")
+    if not isinstance(df, pd.DataFrame) or df.empty or _SPLIT_ASK_RE.search(q):
+        return None
+    qwords = set(re.findall(r"[a-z]+", q.lower()))
+    qwords |= {_SAME[w] for w in qwords if w in _SAME}
+    raw = {df.columns[i] for i in raw_cols(df.columns)}
+    out = {}
+    for c in df.columns:
+        if not pd.api.types.is_numeric_dtype(df[c]) or pd.api.types.is_bool_dtype(df[c]) or c in raw:
+            continue
+        words = [w for w in re.findall(r"[a-z]+", _words(c, labels or {}).lower())
+                 if w not in _STOP and w not in _UNIT_WORDS and len(w) > 2]
+        out[c] = sum(1 for w in words if _term_hit(w, qwords))
+    if not any(out.values()):
+        return None
+    # The best-named column(s) are what was asked: 'Productivity (Installs/Tech/Day)' over 'Active Technicians'
+    # for 'productivity per technician per day', 'Defect Rate %' over 'Total Defective' for 'defect rate'.
+    top = max(out.values())
+    return {c: (s if s == top else 0) for c, s in out.items()}
+
+
+_JOIN_CLAUSE_RE = re.compile(r",?\s*\b(?:comprising|of which|including|split into|made up of|with|across)\b[^.;\n]*", re.I)
+
+
+def trim_unasked(summary: str, insights: list[str], df: pd.DataFrame | None, question: str,
+                 labels: dict | None = None) -> tuple[str, list[str]]:
+    """Summary and insights hold what the question asked (user, 3 Dec): a clause / later sentence / insight that
+    quotes only figures of columns the question did not name ('comprising 96,372 eligible pending ...' under
+    'installed not SAT zone-wise') goes -- the table below the answer keeps them. Unchanged when the question
+    names no column or asks for detail / a split, or when the summary would lose all its figures."""
+    scores = column_scores(df, question, labels)
+    if not scores:
+        return summary, insights
+    def figs_of(cols):
+        return _figs(" ".join(format_number(float(v)) for c in cols for v in df[c].dropna()))
+    unasked = figs_of([c for c, s in scores.items() if not s]) - figs_of([c for c, s in scores.items() if s])
+    if not unasked:
+        return summary, insights
+    only_unasked = lambda t: bool(_figs(t)) and _figs(t) <= unasked
+    # An insight about an unasked measure goes, by its figures or by its name ('the lowest not‑yet‑due share').
+    norm = lambda t: " " + re.sub(r"[^a-z0-9]+", " ", str(t).lower()).strip() + " "
+    names = [norm(_words(c, labels or {})) for c, s in scores.items() if not s]
+    names = [n for n in names if len(n.split()) >= 2 and n not in norm(question)]
+    kept_ins = [i for i in insights if not (_figs(i) & unasked) and not any(n in norm(i) for n in names)]
+    text = _JOIN_CLAUSE_RE.sub(lambda m: "" if only_unasked(m.group(0)) else m.group(0), str(summary or ""))
+    # '(eligible 37,545, not yet due 25,149)', '(73 defects on 3,951 installs)': a bracket of unasked figures.
+    dated = re.compile(r"\b(?:" + "|".join(_MONTHS) + r")[a-z]*\b|\d{4}-\d\d", re.I)   # '(01 Nov .. 30 Nov)' stays
+    text = re.sub(r"\s*\([^()\n]*\)",
+                  lambda m: "" if only_unasked(m.group(0)) and not dated.search(m.group(0)) else m.group(0), text)
+    from gmr_agents.checks.format_check import sentences
+
+    lines: list[str] = []
+    for line in text.split("\n"):
+        st = line.strip()
+        if st.startswith("•"):
+            if not only_unasked(st):
+                lines.append(line)
+            continue
+        if not st:
+            lines.append(line)
+            continue
+        sents = sentences(st)
+        first = not any(ln.strip() for ln in lines)
+        keep = [s for k, s in enumerate(sents) if (k == 0 and first) or not only_unasked(s)]
+        if len(keep) == len(sents):
+            lines.append(line)
+        elif keep:
+            lines.append(" ".join(keep))
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if not (_figs(text) - unasked):
+        return summary, kept_ins
+    return text, kept_ins
+
+
 def _first_is_sum(df: pd.DataFrame, nums: list) -> tuple[str, list[str]] | None:
     """(first figure column, the next columns it is the exact sum of on every row) -- installed not SAT = eligible
     pending SAT + not yet due. Counts only (no % columns); the parts must be the columns right after it."""
@@ -82,7 +200,8 @@ def _first_is_sum(df: pd.DataFrame, nums: list) -> tuple[str, list[str]] | None:
     return None
 
 
-def rows(df: pd.DataFrame | None, labels: dict | None = None, spans: dict | None = None) -> tuple[str, list[str]] | None:
+def rows(df: pd.DataFrame | None, labels: dict | None = None, spans: dict | None = None,
+         question: str | None = None) -> tuple[str, list[str]] | None:
     """('By zone:', ['• ETAH – 62,694 (...)', ...]) for a breakdown result, else None. A breakdown: one text column
     (not an ID), 2-12 rows besides a Total row, at least one figure column."""
     if not isinstance(df, pd.DataFrame) or df.empty:
@@ -104,9 +223,18 @@ def rows(df: pd.DataFrame | None, labels: dict | None = None, spans: dict | None
     head = headline_column(df) or _first_is_sum(df, nums)
     if head:
         whole, parts = head[0], head[1][:_MAX_MEASURES - 1]
-        measures = [whole, *parts]
+        if question is not None and not parts_asked(question, parts, labels):
+            whole, measures = None, [whole]   # the parts stay in the table below the answer
+        else:
+            measures = [whole, *parts]
     else:
         whole, measures = None, nums[:_MAX_MEASURES]
+        # The measure(s) the question names, when it names any ('Defect rate by OEM' -> the rate only); the
+        # other columns stay in the table below the answer.
+        scores = column_scores(df, question, labels) if question is not None else None
+        if scores:
+            top = max(scores.values())
+            measures = [c for c in nums if scores.get(c) == top][:_MAX_MEASURES]
     out = []
     for _, r in body.iterrows():
         if any(pd.isna(r[c]) for c in measures):
@@ -133,7 +261,8 @@ def lay_out(summary: str, df: pd.DataFrame | None, labels: dict | None = None, s
         return summary
     if re.search(r"^\s*(?:[•\-*]|\d{1,2}[.)])\s", text, re.M):
         return summary
-    built = rows(df, labels, spans)
+    # The split follows the user's own words (the rewritten question may spell out parts they never asked for).
+    built = rows(df, labels, spans, str(question or "").split(" || ")[0])
     if not built:
         return summary
     lead, bullets = built
@@ -166,4 +295,4 @@ def lay_out(summary: str, df: pd.DataFrame | None, labels: dict | None = None, s
     # restating sentence may go with it).
     in_result = _figs(" ".join(format_number(float(v)) for c in df.columns if pd.api.types.is_numeric_dtype(df[c])
                                for v in df[c].dropna()))
-    return out if (_figs(text) & in_result) <= _figs(out) else summary
+    return concise._space_leads(out) if (_figs(text) & in_result) <= _figs(out) else summary

@@ -1040,6 +1040,46 @@ def rescue_filter_followup(state: dict, triage: dict, prior_turns: list[dict] | 
     return True
 
 
+# 'agra', 'and agra?', 'what about kashi', 'in Varanasi I zone', 'agra mein': the message is a place and nothing else.
+_PLACE_ONLY_FILL_RE = re.compile(r"\b(?:and|what|how|about|in|for|of|at|only|just|same|now|then|ok|okay|please|the|"
+                                 r"mein|me|ka|ki|ke|batao|bhi|project|cluster|zone|circle|division|discom)\b|[?.!,]",
+                                 re.I)
+
+
+def rescue_place_followup(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
+    """A bare place after a data answer is the same question for that place. 3 Dec live: 'Number of outages in
+    Avira' then 'agra' was triaged chitchat and asked which metric was meant. Re-triaged once with the latest data
+    question as the hint -- only when the first triage said chitchat and the message names a known place and
+    nothing else."""
+    if triage["kind"] != "chitchat" or not prior_turns or len(state["question"].split()) > 6:
+        return False
+    hierarchy.refresh_in_background()
+    hierarchy.wait_first_load()
+    names = hierarchy.place_names()
+    places = place_scope.found(state["question"], names)
+    if not places:
+        return False
+    rest = _PLACE_ONLY_FILL_RE.sub(" ", f" {place_scope._words(state['question'])} ")
+    for name in places:
+        for alias, _, canon in place_scope._vocab(names):
+            if canon == name:
+                rest = re.sub(rf"\b{re.escape(alias)}\b", " ", rest)
+    if rest.strip():
+        return False
+    latest = latest_data_turn(prior_turns)
+    latest_q = str(latest.get("resolved_question") or latest.get("question") or "")
+    if not (latest.get("context") or {}).get("domain") or not latest_q:
+        return False
+    again = _triage({**state, "question": f"{state['question']} (follow-up: the latest question, for this place -- "
+                                          f"{latest_q})"}, prior_turns)
+    if not again or again["kind"] != "data":
+        return False
+    _step(state, "place_followup", time.perf_counter(), was="chitchat", now=again["question"][:140])
+    triage.update({k: again[k] for k in ("kind", "question", "domain", "topics", "tables", "examples", "assumption")},
+                  followup=True, reply="")
+    return True
+
+
 _THE_ONE_RE = re.compile(r"\b(?:the|that) (?:worst|top|best|highest|lowest|biggest|largest|first|leading|bottom|same) "
                          r"one\b|\bthat one\b", re.I)
 # A feeder / DT / meter code: 8+ capitals and digits with at least one of each (41644120174YPR, AL1157049).
@@ -1194,6 +1234,7 @@ def fix_question(state: dict, triage: dict, prior_turns: list[dict] | None) -> b
     if clarify_vague(state, triage, prior_turns):
         return True
     changed = rescue_filter_followup(state, triage, prior_turns)
+    changed = rescue_place_followup(state, triage, prior_turns) or changed
     changed = drop_invented_period(state, triage, prior_turns) or changed
     changed = carry_partial_date(state, triage, prior_turns) or changed
     changed = fix_measure(state, triage, prior_turns) or changed

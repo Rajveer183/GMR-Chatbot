@@ -41,7 +41,8 @@ def test_rule_is_declared_once_for_the_sat_split():
 def test_zone_wise_names_the_whole_as_headline_per_zone():
     line = declared_parts(ZONE_SQL, ZONE_DF, COMPS)
     assert "installed_not_sat = eligible_pending_sat + not_yet_due" in line
-    assert "lead with installed_not_sat for the scope and for EACH zone" in line
+    assert "give installed_not_sat for the scope and for EACH zone" in line
+    assert "split to the table below the answer, unless the QUESTION asks for the split" in line
     assert "add up to its Total row" in line
     assert "ordered by eligible_pending_sat" in line
     assert not any(ch.isdigit() for ch in line.replace("R16", ""))  # no figure for the number check to trip on

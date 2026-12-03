@@ -457,7 +457,33 @@ def _inline_list(sents: list[str]) -> list[str] | None:
     return None
 
 
+def _space_leads(text: str) -> str:
+    """One blank line before a breakdown's lead-in ('Zone‑wise:' over '• ETAH ...' bullets) when text sits above
+    it, and one after the bullets when a plain sentence follows, so the breakdown reads as its own block (user,
+    3 Dec). Nothing else moves; idempotent."""
+    def bullet(s: str) -> bool:
+        return s.startswith("•") or bool(_RANK_RE.match(s))
+
+    lines = text.split("\n")
+    out: list[str] = []
+    for i, line in enumerate(lines):
+        s = line.strip()
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        prev = out[-1].strip() if out else ""
+        lead = s.endswith(":") and not bullet(s) and bullet(nxt)
+        if prev and (lead or (s and not bullet(s) and bullet(prev))):
+            out.append("")
+        out.append(line)
+    return "\n".join(out)
+
+
 def layout(text: str) -> str:
+    # The one-block path bullets every later sentence, so a lead-in glued to the first place ('• Zone‑wise: ETAH
+    # 62,694 ...', 3 Dec live) is only visible after it -- split it there too.
+    return _space_leads(_split_bullet_lead(_layout(text)))
+
+
+def _layout(text: str) -> str:
     """A summary written as one block of 3+ sentences (40+ words) laid out for reading: the first sentence (the
     direct answer) on its own line, the rest below it -- as '• ' bullets when each carries a figure (a breakdown),
     else one sentence per line. Several measures each listed over the same places ('Label: total (A x; B y)') are

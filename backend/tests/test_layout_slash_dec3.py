@@ -12,6 +12,7 @@ AGRA = ("Installed Not SAT: 207,207; Eligible Pending SAT: 96,372; Not Yet Due: 
 def test_logged_agra_answer():
     assert c.layout(AGRA) == (
         "Installed not SAT: 207,207 (96,372 eligible pending SAT, 110,835 not yet due).\n"
+        "\n"
         "Zone-wise:\n"
         "• ETAH – 62,694 (37,545 eligible pending SAT, 25,149 not yet due).\n"
         "• FIROZABAD – 40,377 (19,725 eligible pending SAT, 20,652 not yet due).\n"
@@ -27,7 +28,7 @@ def test_without_lead_in():
 
 def test_parts_not_adding_up_are_named():
     out = c.layout("Installed: 1,000; Pending: 290; Done: 700. By zone: AGRA 600 / 100 / 500; KASHI 400 / 140 / 250.")
-    assert out.split("\n")[:3] == ["Installed: 1,000; pending: 290; done: 700.", "By zone:",
+    assert out.split("\n")[:4] == ["Installed: 1,000; pending: 290; done: 700.", "", "By zone:",
                                    "• AGRA – installed 600, pending 100, done 500."]
 
 
@@ -60,14 +61,14 @@ LIVE = ("Installed meters not yet SAT in Agra project total 207,207 (incl. repla
 
 def test_bullet_lead_in_on_its_own_line():
     out = c.layout(LIVE).split("\n")
-    assert out[2:5] == ["Zone\u2011wise:", "• ETAH 62,694 (eligible 37,545, not yet due 25,149).",
+    assert out[2:6] == ["", "Zone\u2011wise:", "• ETAH 62,694 (eligible 37,545, not yet due 25,149).",
                         "• FIROZABAD 40,377 (eligible 19,725, not yet due 20,652)."]
-    assert len(out) == 6
+    assert len(out) == 7
 
 
 def test_bullet_lead_left_alone_without_place_bullets():
     t = "Total 1,000.\n• Note: ETAH 600 is the largest.\nThe rest is spread out."
-    assert c.layout(t) == t
+    assert c.layout(t) == "Total 1,000.\n• Note: ETAH 600 is the largest.\n\nThe rest is spread out."
 
 
 def test_headline_lead_glued_to_first_item():

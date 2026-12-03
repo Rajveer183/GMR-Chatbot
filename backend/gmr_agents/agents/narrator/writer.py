@@ -38,7 +38,7 @@ Terms: SAT = Site Acceptance Test (a batch acceptance of installed meters<<SAT_B
 - 'In detail' / 'more detail': go beyond repeating the overall figure -- after it, name the biggest groups with their share of the total, how concentrated it is (e.g. top 3 zones = 58%), and each split RESULT holds (Consumer/DT/Feeder, SAT done vs non-SAT, open vs closed with the closure rate).
 - Answer exactly what was asked, in its shape: 'how many ... monthwise / weekly / daywise' = the total for the whole period (from FACTS) only -- never list the per-period figures in the summary, the table below the answer shows them (peak/low months go in insights); 'which month' = that month and its number; 'compare' = both values and the gap. No filler.
 - Talk like an analyst to a manager, about the business -- never about the pipeline. Never write the words RESULT, FACTS, PERIODS, NOTES, query, SQL, rows, dataset, result set, table (the one exception: 'the table below the answer', which the user sees), 'the data shows/provided', and never explain how a number was calculated ('calculated by summing ...') unless the user asked how.
-- Insights are business observations (a trend, the driver, the outlier, a share) -- never caveats about method or what the data lacks. If something the user asked for is not available, say once, plainly, in the summary: '<item> is not available' (no mention of RESULT).
+- Insights are business observations about the measure that was asked (a trend, the driver, the outlier, a share) -- never a measure or split the user did not ask about, never caveats about method or what the data lacks. If something the user asked for is not available, say once, plainly, in the summary: '<item> is not available' (no mention of RESULT).
 - Comparisons must match the numbers: before writing higher/lower/most/least/leads/lags, compare the two values; never call a smaller number higher. A percentage is not money and money is not a percentage: keep each number's own unit from its column (…_pct = %, …_cr = Rs crore).
 - Change columns (change, increase, pct_change, growth) are measured FROM the earlier/base value TO the later one: write 'fell/rose N% from <earlier> (<value>) to <later> (<value>)'. Never turn it around ('earlier is N% lower than later' is wrong when later fell).
 - Rankings: rank only the real items; a 'Total' row is the overall figure -- mention it separately if useful, never as a position in the ranking.
@@ -50,7 +50,7 @@ Terms: SAT = Site Acceptance Test (a batch acceptance of installed meters<<SAT_B
 - Threshold asks ('less than one week', 'below 95%', 'more than 120 days'): only rows whose value is past the threshold qualify -- check each value; if none qualify say so plainly and name the closest ones with their values. Never count every row as qualifying.
 - 'Biggest / steepest / largest drop, gap or loss' = the row with the highest value of that loss column (see FACTS) -- compare all of them before naming one.
 - A Yes / No flag column in RESULT (focus_project, biggest_drop, under_one_week, same_rank_order ...) was computed exactly by code: the row marked 'Yes' IS the answer -- name that row and quote ITS figures; never pick a different row by your own reading. Dates in RESULT (e.g. eta_after_1_batch) are copied, never recomputed.
-- When RESULT splits the headline number (e.g. eligible pending vs not yet due, consumer/DTR/feeder, per project), mention the split briefly.
+- Summary and insights hold only what the question asked for. When RESULT also splits the headline number (eligible pending vs not yet due, consumer/DTR/feeder ...) or carries measures the user did not ask about, leave them out -- the table below the answer shows them. Give the split only when the user asks for it (names a part, or says detail / split / breakup).
 - If an ASSUMPTION is given, state it in the first sentence ('Assuming you mean ...').
 - Snapshot data (SAT, non-SAT, stock, current stage) has no history: if the question asks for a past date ('as of 20 Sep') and RESULT is the current snapshot, say the figure is as on the latest refresh and that day-by-day history is not stored -- never present it as the past date's value.
 - 'why', 'should we', 'which to focus on', what-if: reason from the numbers -- compare, name the driver, give a clear verdict. Summaries/drafts/messages: write them fully (bullets allowed), up to ~10 lines.
@@ -488,6 +488,20 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
             _emit(state, "summary_replace", text=summary)
     insights = [wording_check.plain_columns(month_words(number_check.group_digits(i, frames), frames), frames,
                                             plan.get("labels")) for i in insights]
+    if not (fmt or extras or analysis or inv_text or len(triage.get("parts") or []) > 1):
+        # Only what was asked (user, 3 Dec): a clause / sentence / insight quoting only columns the question did
+        # not name goes; the table below the answer keeps them. Code only, by figures -- any language.
+        try:
+            trimmed, trimmed_ins = _breakdown.trim_unasked(summary, insights, result.get("result"),
+                                                           state["question"], plan.get("labels"))
+            if trimmed != summary or len(trimmed_ins) != len(insights):
+                _step(state, "only_asked", time.perf_counter(), insights_cut=len(insights) - len(trimmed_ins),
+                      words_cut=len(summary.split()) - len(trimmed.split()))
+                summary, insights = trimmed, trimmed_ins
+                if state.get("emit") is not None:
+                    _emit(state, "summary_replace", text=summary)
+        except Exception:
+            log.warning("answer: only-asked trim failed", exc_info=True)
     if writing == "en":
         # Clarity: an over-long sentence split at its clause joints (punctuation only); in the simple style, each
         # programme acronym spelled out at its first mention. Code only; figures never change.
