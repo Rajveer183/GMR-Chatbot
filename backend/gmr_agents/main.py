@@ -224,7 +224,50 @@ def _turn_context(state: dict, response: dict) -> dict:
         from gmr_agents.agents.router.triage import _CODE_RE
         codes = [str(v) for r in tables[0]["rows"][:5] for v in r.values() if _CODE_RE.fullmatch(str(v).strip())]
         ctx["codes"] = list(dict.fromkeys(codes))[:5]
+        tie = _tied_top(ctx.get("sql") or "", state.get("result"))
+        if tie:
+            ctx["tied_top"] = tie
+        ranks = _rank_values(state.get("result"))
+        if ranks:
+            ctx["ranks"] = ranks
     return {k: v for k, v in ctx.items() if v}
+
+
+def _rank_values(result) -> dict | None:
+    """A small result's numbers per item ({column: {item: value}}, Total left out, at most 12 items x 6 columns):
+    'the lowest one' next turn is picked from them by code (triage.pick_extreme_one). 3 Dec: 'For the lowest one,
+    how many eligible meters are still pending SAT?' was resolved as Agra (94.62%) while Triveni (93.16%) was the
+    lowest in the table just shown."""
+    import pandas as pd
+    df = result.get("result") if isinstance(result, dict) else result
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return None
+    labels = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    nums = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])][:6]
+    if len(labels) != 1 or not nums:
+        return None
+    names = df[labels[0]].astype(str).str.strip()
+    rows = df[~names.str.lower().isin({"total", "grand total", "all", "", "none", "nan"})]
+    if not 2 <= len(rows) <= 12:
+        return None
+    return {"label": labels[0], "values": {c: {str(r[labels[0]]).strip(): float(r[c]) for _, r in rows.iterrows()
+                                               if pd.notna(r[c])} for c in nums}}
+
+
+def _tied_top(sql: str, result) -> dict | None:
+    """How many first rows share the value the query ranked by: 'the worst one' next turn is one of them, not THE
+    worst. 3 Dec: 'Why did the worst one get worse?' took the first of many Kashi feeders all at average PF 0."""
+    import pandas as pd
+    df = result.get("result") if isinstance(result, dict) else result
+    m = re.search(r"\border\s+by\s+(?:\w+\.)?(\w+)", sql or "", re.I)
+    if not isinstance(df, pd.DataFrame) or df.empty or not m or m.group(1) not in df.columns:
+        return None
+    col = m.group(1)
+    vals = pd.to_numeric(df[col], errors="coerce")
+    if vals.isna().iloc[0]:
+        return None
+    n = int((vals.round(6) == round(float(vals.iloc[0]), 6)).sum())
+    return {"column": col, "value": float(vals.iloc[0]), "rows": n} if n >= 2 else None
 
 
 async def _refresh_one_catalog(domain: str) -> None:

@@ -323,6 +323,11 @@ def _union_filter_gaps(sql: str) -> list[str]:
     return out[:2]
 
 
+_RUN_OUT_RE = re.compile(r"\brun(?:s|ning)? (?:out|dry)\b|\bdays? (?:of stock )?left\b|\bstock (?:will )?last\b|"
+                         r"\bdays of stock\b|\bstock cover\b|\bkitne din\b", re.I)
+_WAREHOUSE_ASK_RE = re.compile(r"\bwarehouses?\b|\bgodowns?\b|\bstores?\b|\bdepots?\b|\b\w+[ _](?:hw|zw|swh)\b", re.I)
+
+
 def _stock_stage(words: str) -> str:
     return next(s for s in ("technician", "supervisor", "agenc", "warehouse") if s in words.lower()).replace("agenc", "agency")
 
@@ -1874,6 +1879,15 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     if _WAREHOUSE_RE.search(question) and (cols is None or "warehouse" in cols) and "warehouse" not in low:
         problems.append("the question names a warehouse (a name ending HW / ZW / SWH / Warehouse) -- filter "
                         "LOWER(warehouse) = 'agra_hw' (etc.), not the project")
+    # A warehouse's run-out date needs that warehouse's own pace. 3 Dec: 'At the current installation pace, when
+    # will the warehouse with the lowest stock run out?' divided GHAZIPUR_SWH's 688 meters by the all-projects
+    # install pace (2,856 a day) and answered 'already run out'.
+    if (_RUN_OUT_RE.search(question) and _WAREHOUSE_ASK_RE.search(question) and "warehouse" in low
+            and (_INSTALL_TABLE_RE.search(low) or "stock_consumed_count" not in low)):
+        problems.append("a warehouse's days left / run-out date divides ITS stock by ITS OWN pace: per warehouse, "
+                        "average daily SUM(stock_consumed_count) from public.gold_meter_inventory_event_day_agg "
+                        "(follow the warehouse-wise days-of-stock example) -- never the all-projects install pace "
+                        "from gold_mi_installation_day_agg")
 
     # revenue_receivables has no discom column: a discom is its projects. Live 26 Oct: 'within timeline for PUVVNL'
     # summed all three projects (Agra is DVVNL).

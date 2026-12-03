@@ -488,7 +488,8 @@ topics:
       - "Stock = SUM(inventory_count) - SUM(stock_consumed_count) over all dates of public.gold_meter_inventory_event_day_agg."
       - "Pace (meters leaving stock a day) default = average of the last 6 months' daily rates: each month's SUM(stock_consumed_count) / its days (current month: days elapsed), averaged over 6 (missing months = 0). 'last N days/weeks' or a named range = consumed in it / its days; 'last N months' = N-month average."
       - "Days left = stock / pace; pace < 1 a day = 'not being used'. Show total, each category and each project; say what runs out first (< 85% of the total's days and >= 5% of stock)."
-      - "Store / site / godown / depot = warehouse. Warehouse-wise is ONE Athena query on gmr_wfm_silver (follow the warehouse example): stock = latest unified_smart_meter_inventory row per serial with no installed_ts and no unified_installations row; pace = meters installed a day from that warehouse (installed_ts). Never answer a store / site / warehouse ask with project or category rows."
+      - "Store / site / godown / depot = warehouse. Warehouse-wise (or one warehouse, or 'the lowest / which warehouse runs out first') follows the warehouse example on public.gold_meter_inventory_event_day_agg: stock and pace PER WAREHOUSE (pace = that warehouse's own average daily stock_consumed_count). Never divide one warehouse's stock by the all-projects install pace (gold_mi_installation_day_agg). Never answer a store / site / warehouse ask with project or category rows."
+      - "Days left is kept to 1 decimal; stock > 0 is never 'already run out' -- under 1 day left = 'runs out within a day'."
       - "OEM-wise: stock from gold_inventory_unutilized_stock_snapshot; pace = meters installed a day from gold_mi_installation_day_agg WHERE has_meter_serial - separate queries."
       - "'less than N days/weeks of stock' = list scopes with days left < N, the rest after."
     example:

@@ -161,6 +161,28 @@ def quotes_nothing(text: str, df) -> bool:
     return True
 
 
+_HAVING_RE = re.compile(r"\bhaving\b(.+?)(?=\border\s+by\b|\blimit\b|\)\s*(?:select|,|$)|;|$)", re.I | re.S)
+
+
+def no_group_passed(sql: str | None, df) -> str:
+    """A FACTS line when a HAVING condition kept no group and RESULT is the Total row only. 3 Dec: 'Break that
+    project down by zone, only zones with fewer than 1000 installs' gave just the Total (no Kashi zone is under
+    1,000) and the answer said 'No zone-level data ... is available' -- as if the data were missing."""
+    m = _HAVING_RE.search(sql or "")
+    if not m or df is None or not hasattr(df, "columns") or df.empty:
+        return ""
+    labels = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    if not labels:
+        return ""
+    total = df[labels].apply(lambda c: c.astype(str).str.strip().str.lower().isin({"total", "grand total", "all"})).any(axis=1)
+    if not total.all():
+        return ""
+    cond = re.sub(r"\bgrouping\s*\([^)]*\)\s*=\s*1\s+or\s+", "", " ".join(m.group(1).split()), flags=re.I)
+    return (f"NO GROUP PASSED (checked by code): no {labels[0].replace('_', ' ')} met the query's condition ({cond[:120]}); "
+            "RESULT holds only the Total of the whole scope. Say that none meets the condition and give the Total -- "
+            "never that data is missing or not available.")
+
+
 def sql_filters(sql: str | None) -> list[str]:
     """The literal filters a query applied ('project = kashi', 'category = DT'): rows already inside them need not
     name them."""

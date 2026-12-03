@@ -1206,7 +1206,7 @@ examples:
              (SELECT SUM(meter_count) FROM public.gold_mi_sat_invoice_snapshot WHERE sat_stage IS NULL AND NOT is_sat_eligible) AS not_yet_due_for_sat
       FROM s CROSS JOIN p
 
-  - q: ["Which stores or sites have less than one week of stock?", "warehouse-wise days of stock left", "which warehouse will run out of stock first", "stock cover by warehouse", "kis godown mein ek hafte se kam stock hai", "warehouses with less than 15 days of stock"]
+  - q: ["Which stores or sites have less than one week of stock?", "warehouse-wise days of stock left", "which warehouse will run out of stock first", "stock cover by warehouse", "kis godown mein ek hafte se kam stock hai", "warehouses with less than 15 days of stock", "At the current installation pace, when will the warehouse with the lowest stock run out?"]
     suggest: "Which warehouses have less than one week of stock?"
     note: "Store / site / godown = warehouse. Postgres gold_meter_inventory_event_day_agg holds both per warehouse: stock = SUM(inventory_count) - SUM(stock_consumed_count) over all history (the supply cards' event tables); pace = average daily stock consumption over the last 6 months (current month by days elapsed), as in the days-of-stock example. Never the silver installed_ts (19 Nov it gave 2 meters a day for Prayagraj_HW against ~500 and a run-out in 2062). 'Less than N days' = days_left < N (days_left kept to 1 decimal so the filter and the shown value agree); under_one_week marks the 7-day ask -- when every row says 'No', the answer is 'no warehouse has less than a week' and names the lowest few with their days left. Change the 7 for another N."
     sql: |

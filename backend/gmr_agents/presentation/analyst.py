@@ -649,7 +649,27 @@ def result_facts(df: pd.DataFrame | None, max_cols: int = 4, spans: dict[str, st
         lines += _period_overall_lines(df, labels, is_total, numeric, groups[0], max_cols)
     lines += _high_low_lines(rows, label, groups, numeric, period_col, partial, week_col, short, max_cols,
                              budget=4 * max_cols - len(lines))
+    lines += flag_count_lines(rows, labels)
     return "\n".join(lines)
+
+
+_YES_NO = {"yes": "Yes", "y": "Yes", "true": "Yes", "no": "No", "n": "No", "false": "No"}
+
+
+def flag_count_lines(rows: pd.DataFrame, labels: list) -> list[str]:
+    """A Yes/No column counted over EVERY row. 3 Dec: 'Were these same feeders also below 0.8 in July?' returned
+    318 rows with an 'also below in July' Yes/No column, and the answer said 'Yes, all 318' -- the writer saw only
+    the first rows (all Yes) and many further down were No."""
+    out = []
+    for c in labels:
+        vals = rows[c].dropna().astype(str).str.strip().str.lower()
+        if len(vals) < 2 or not vals.isin(list(_YES_NO)).all():
+            continue
+        counts = vals.map(_YES_NO).value_counts()
+        out.append(f"- {c}: {int(counts.get('Yes', 0))} Yes, {int(counts.get('No', 0))} No, of {len(rows)} rows"
+                   + (f" ({len(rows) - len(vals)} blank)" if len(vals) < len(rows) else "")
+                   + " -- counted over every row; quote these counts, never a count read from the shown rows")
+    return out[:3]
 
 
 def result_preview(df: pd.DataFrame | None, max_tokens: int | None = None) -> tuple[str, int]:

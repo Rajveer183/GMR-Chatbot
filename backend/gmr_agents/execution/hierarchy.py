@@ -436,7 +436,31 @@ def drop_echo_subtotals(sql: str, df: pd.DataFrame) -> pd.DataFrame:
 def relabel(sql: str, df: pd.DataFrame) -> pd.DataFrame:
     """Every Postgres result: per-group echo subtotals dropped, unlabelled ROLLUP total -> 'Total' (first, so it
     is not taken for stock), blank places -> in stock, raw meter types / stages -> dashboard names."""
-    return relabel_stages(sql, relabel_types(relabel_stock(sql, relabel_total(sql, drop_echo_subtotals(sql, df)))))
+    return relabel_bands(relabel_stages(sql, relabel_types(relabel_stock(sql, relabel_total(sql, drop_echo_subtotals(sql, df))))))
+
+
+_RAW_BAND_RE = re.compile(r"^\s*(?:age|days?|band|bucket)_(\d+)_(?:(\d+)|(plus))(?:_days?)?\s*$", re.I)
+
+
+def relabel_bands(df: pd.DataFrame) -> pd.DataFrame:
+    """Raw age-band keys in a label column ('age_31_60', 'age_60_plus') -> '31-60 days' / '60+ days'. 3 Dec: 'Of
+    those, how many are older than 30 days?' grouped by age_key and the answer's bullets read '• age_60_plus –
+    28,390'. Only a column where EVERY non-total value is such a key is renamed."""
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return df
+    out = df
+    for c in _labels(df):
+        vals = [v for v in df[c].tolist() if isinstance(v, str) and v.strip().lower() not in {"total", "grand total", "all"}]
+        if not vals or not all(_RAW_BAND_RE.match(v) for v in vals):
+            continue
+        if out is df:
+            out = df.copy()
+
+        def name(v):
+            m = _RAW_BAND_RE.match(v) if isinstance(v, str) else None
+            return (f"{m.group(1)}-{m.group(2)} days" if m.group(2) else f"{m.group(1)}+ days") if m else v
+        out[c] = df[c].map(name)
+    return out
 
 
 def relabel_stock(sql: str, df: pd.DataFrame) -> pd.DataFrame:

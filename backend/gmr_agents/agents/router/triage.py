@@ -8,6 +8,7 @@ from __future__ import annotations
 import difflib
 import re
 import time
+from datetime import datetime
 from shared import config, llm_gateway
 from gmr_agents.catalog import business_rules, known_values
 from gmr_agents.retrieval import knowledge
@@ -1094,11 +1095,96 @@ def carry_named_code(state: dict, triage: dict, prior_turns: list[dict] | None) 
             or _CODE_RE.search(triage["question"]):
         return False
     latest = latest_data_turn(prior_turns)
-    codes = _CODE_RE.findall(str(latest.get("summary") or "")) or list((latest.get("context") or {}).get("codes") or [])
+    ctx = latest.get("context") or {}
+    named = _CODE_RE.findall(str(latest.get("summary") or ""))
+    codes = named or list(ctx.get("codes") or [])
     if not codes:
         return False
-    triage["question"] = re.sub(r"[\s?.]*$", "", triage["question"]) + f" (the one the previous answer named: {codes[0]})?"
-    _step(state, "named_code", time.perf_counter(), carried=codes[0])
+    note = f"the one the previous answer named: {codes[0]}"
+    tie = ctx.get("tied_top") or {}
+    if not named and int(tie.get("rows") or 0) >= 2:
+        # 3 Dec: many Kashi feeders were all at average PF 0; the answer spoke of 'the worst one' as if unique.
+        note += (f"; it is the first of {tie['rows']} rows tied at {tie.get('column')} = {tie.get('value'):g} -- "
+                 "say it is one of them")
+    triage["question"] = re.sub(r"[\s?.]*$", "", triage["question"]) + f" ({note})?"
+    _step(state, "named_code", time.perf_counter(), carried=codes[0], tied=tie.get("rows"))
+    return True
+
+
+_EXTREME_ONE_RE = re.compile(r"\b(?:the\s+)?(lowest|highest|smallest|biggest|largest|least|most|top|bottom)\s+"
+                             r"(?:one|of (?:them|these|those|the (?:two|three)))\b", re.I)
+_EXTREME_MIN = {"lowest", "smallest", "least", "bottom"}
+_COLUMN_SYNONYMS = {"pct": "percentage percent %", "perc": "percentage percent %", "vs": "against versus",
+                    "mi": "installed installation installations", "qty": "quantity", "cnt": "count", "avg": "average"}
+
+
+def _column_words(col: str) -> set[str]:
+    parts = re.split(r"[_\s]+", col.lower())
+    return set(parts) | {w for p in parts for w in _COLUMN_SYNONYMS.get(p, "").split()}
+
+
+def pick_extreme_one(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
+    """'For the lowest one, ...' = the item the previous table had lowest -- picked by code from its numbers, on the
+    column the previous question asked about. 3 Dec: after a Triveni / Kashi / Agra SAT % table (93.16 / 95.32 /
+    94.62) it was resolved as Agra. A different item of that table named in the resolved question is swapped."""
+    m = _EXTREME_ONE_RE.search(state["question"])
+    if triage["kind"] != "data" or not prior_turns or not m:
+        return False
+    latest = latest_data_turn(prior_turns)
+    ranks = (latest.get("context") or {}).get("ranks") or {}
+    values = ranks.get("values") or {}
+    if not values:
+        return False
+    asked = set(re.findall(r"[a-z%]+", str(latest.get("resolved_question") or latest.get("question") or "").lower()))
+    scored = sorted(values, key=lambda c: -len(_column_words(c) & asked))
+    col = scored[0]
+    if len(scored) > 1 and len(_column_words(col) & asked) == len(_column_words(scored[1]) & asked):
+        return False  # the measure is not clear from the previous question -- leave it to the model
+    items = values[col]
+    if len(items) < 2:
+        return False
+    pick = (min if m.group(1).lower() in _EXTREME_MIN else max)(items, key=items.get)
+    fixed = triage["question"]
+    for name in items:
+        if name != pick and re.search(rf"\b{re.escape(name)}\b", fixed, re.I) \
+                and not re.search(rf"\b{re.escape(pick)}\b", fixed, re.I):
+            fixed = re.sub(rf"\b{re.escape(name)}\b", lambda mo: pick.title() if mo.group(0).istitle() else pick,
+                           fixed, count=1, flags=re.I)
+    fixed = (re.sub(r"[\s?.]*$", "", fixed) + f" (the {m.group(1).lower()} one in the previous answer by {col}: "
+             f"{pick} = {items[pick]:g})?")
+    _step(state, "extreme_one", time.perf_counter(), was=triage["question"][:140], pick=pick, column=col)
+    triage["question"] = fixed
+    return True
+
+
+_CHANGE_WHY_RE = re.compile(r"\bwhy\b.*\b(?:get|got|gets|getting|become|became|go|went|turn(?:ed)?)\s+(?:worse|better|"
+                            r"lower|higher)\b|\bwhy\b.*\b(?:worsen\w*|deteriorat\w*|improv\w*|drop\w*|fell|fall\w*|"
+                            r"declin\w*|ris(?:e|en|ing)|rose|increas\w*|decreas\w*)\b", re.I)
+_MONTH_YEAR_RE = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+                            r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(20\d\d)\b", re.I)
+
+
+def carry_change_periods(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
+    """'Why did the worst one get worse?' after an August list and a July list = the change from July to August:
+    both months side by side, the premise checked. 3 Dec: it was resolved as 'worse in July 2026', only July's
+    days were read, and the feeder was at 0 in both months -- it never got worse."""
+    if triage["kind"] != "data" or not prior_turns or not _CHANGE_WHY_RE.search(state["question"]) \
+            or _OWN_PERIOD_RE.search(state["question"]):
+        return False
+    seen: dict = {}
+    for turn in prior_turns[-4:]:
+        if not (turn.get("context") or {}).get("domain"):
+            continue
+        for mon, year in _MONTH_YEAR_RE.findall(str(turn.get("resolved_question") or turn.get("question") or "")):
+            when = datetime.strptime(f"{mon[:3].title()} {year}", "%b %Y")
+            seen.setdefault(when, when.strftime("%B %Y"))
+    if len(seen) != 2:
+        return False
+    first, second = (seen[k] for k in sorted(seen))
+    triage["question"] = (re.sub(r"[\s?.]*$", "", triage["question"]) + f" -- the change from {first} to {second}: "
+                          f"its values in both months side by side; if it did not get worse (or better), say so with "
+                          "both values?")
+    _step(state, "change_periods", time.perf_counter(), periods=[first, second])
     return True
 
 
@@ -1144,18 +1230,47 @@ def pick_ordinal_place(state: dict, triage: dict, prior_turns: list[dict] | None
     return True
 
 
-_COMPARE_WITH_RE = re.compile(r"^\s*(?:and\s+|now\s+|ok(?:ay)?,?\s+)?compar\w*\s+(?:it\s+|this\s+|that\s+|them\s+)?"
-                              r"(?:with|to|against)\b", re.I)
+_COMPARE_WITH_RE = re.compile(r"^\s*(?:and\s+|now\s+|so\s+|ok(?:ay)?,?\s+)?(?:compar\w*\s+(?:it\s+|this\s+|that\s+|them\s+)?"
+                              r"(?:with|to|against)\b|how\s+(?:does|do|did|is|are|would)\s+(?:it|this|that|they|these|"
+                              r"those)\s+compar\w*\b|(?:what\s+about\s+|and\s+)?compared\s+(?:with|to)\b)", re.I)
 _COMPARE_WORD_RE = re.compile(r"\bcompar\w*|\bvs\.?(?=\s|$)|\bversus\b|\bagainst\b|\bside by side\b", re.I)
+
+
+def _keep_compared_place(state: dict, triage: dict, latest: dict) -> bool:
+    """'How does that compare with Kashi and Agra?' after a Triveni question = Triveni, Kashi AND Agra. 3 Dec: it
+    was resolved as 'SAT % for Kashi and Agra' -- Triveni dropped -- and the next 'for the lowest one' picked Agra
+    (94.62%) while Triveni (93.16%) was the lowest. The earlier question's places at the same level are put back."""
+    hierarchy.refresh_in_background()
+    hierarchy.wait_first_load()
+    names = hierarchy.place_names()
+    asked = place_scope.found(state["question"], names)
+    if not asked:
+        return False
+    latest_q = str(latest.get("resolved_question") or latest.get("question") or "")
+    have = place_scope.found(triage["question"], names)
+    levels = set(asked.values())
+    lost = [n for n, lvl in place_scope.found(latest_q, names).items() if lvl in levels and n not in have]
+    if not lost:
+        return False
+    shown = [place_scope.display(n, lvl) for n, lvl in place_scope.found(latest_q, names).items() if n in lost]
+    every = shown + [place_scope.display(n, lvl) for n, lvl in have.items() if lvl in levels]
+    triage["question"] = (re.sub(r"[\s?.]*$", "", triage["question"]) + f" -- compared with {', '.join(shown)} "
+                          f"from the previous question: one row each for {', '.join(every)}, side by side?")
+    triage["followup"] = True
+    _step(state, "comparison", time.perf_counter(), kept=shown)
+    return True
 
 
 def keep_comparison(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
     """'Compare with the week before' asks for BOTH periods. 19 Nov: it was resolved as the week before alone, and
     the answer invented the difference ('3,626 fewer ... a 20% increase'; really 3,346 and +24.9%)."""
-    if triage["kind"] != "data" or not prior_turns or not _COMPARE_WITH_RE.search(state["question"]) \
-            or _COMPARE_WORD_RE.search(triage["question"]):
+    if triage["kind"] != "data" or not prior_turns or not _COMPARE_WITH_RE.search(state["question"]):
         return False
     latest = latest_data_turn(prior_turns)
+    if _keep_compared_place(state, triage, latest):
+        return True
+    if _COMPARE_WORD_RE.search(triage["question"]):
+        return False
     latest_q = str(latest.get("resolved_question") or latest.get("question") or "").strip().rstrip("?.")
     if not latest_q:
         return False
@@ -1163,6 +1278,37 @@ def keep_comparison(state: dict, triage: dict, prior_turns: list[dict] | None) -
                           + f", compared with the latest question ({latest_q}) -- both side by side with the change?")
     triage["followup"] = True
     _step(state, "comparison", time.perf_counter(), kept=latest_q[:100])
+    return True
+
+
+_SAME_SET_RE = re.compile(r"\b(?:these|those)\s+same\b|\bthe\s+same\s+(?!thing|one)\w+s\b|^\s*(?:and\s+|so\s+)?(?:were|are|was|is|did|do|does|have|had)\s+"
+                          r"(?:these|those|they|all of them|any of them)\b.*\b(?:also|still|again|too|as well)\b|"
+                          r"\b(?:of|among)\s+(?:these|those|them)\b.*\b(?:also|still|again|too|as well)\b", re.I)
+_PREV_WHERE_RE = re.compile(r"\bwhere\b(.+?)(?=\bgroup\s+by\b|\border\s+by\b|\blimit\b|\bhaving\b|$)", re.I | re.S)
+
+
+def keep_same_set(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
+    """'Were these same feeders also below 0.8 in July?' = the previous answer's list, checked in the new period --
+    an overlap, not a fresh list. 3 Dec: the SQL listed every Kashi feeder below 0.8 in July (311) and the answer
+    said '311 of the 318 feeders ... also' -- an overlap no query computed. The previous query's own filter is put
+    in the question so the new query keeps only its rows and counts how many of them meet the new condition."""
+    if triage["kind"] != "data" or not prior_turns or not _SAME_SET_RE.search(state["question"]):
+        return False
+    latest = latest_data_turn(prior_turns)
+    ctx = latest.get("context") or {}
+    keys, sql = ctx.get("keys") or [], str(ctx.get("sql") or "")
+    m = _PREV_WHERE_RE.search(sql)
+    if len(keys) < 2 or not m or "previous answer's" in triage["question"]:
+        return False
+    prev_filter = " ".join(m.group(1).split())[:400]
+    triage["question"] = (re.sub(r"[\s?.]*$", "", triage["question"])
+                          + f" -- only the items in the previous answer's list (the previous query's filter: "
+                            f"{prev_filter}): one row per item of that list (a subquery with that filter, LEFT JOIN "
+                            "the new period on the item's code) with its value in both periods side by side and a "
+                            "Yes/No column saying whether it also meets the condition in the new period, so the "
+                            "answer can say how many of them do?")
+    triage["followup"] = True
+    _step(state, "same_set", time.perf_counter(), prev_filter=prev_filter[:140])
     return True
 
 
@@ -1239,9 +1385,12 @@ def fix_question(state: dict, triage: dict, prior_turns: list[dict] | None) -> b
     changed = carry_partial_date(state, triage, prior_turns) or changed
     changed = fix_measure(state, triage, prior_turns) or changed
     changed = fix_scope(state, triage, prior_turns) or changed
+    changed = pick_extreme_one(state, triage, prior_turns) or changed
     changed = carry_named_code(state, triage, prior_turns) or changed
     changed = pick_ordinal_place(state, triage, prior_turns) or changed
     changed = keep_comparison(state, triage, prior_turns) or changed
+    changed = keep_same_set(state, triage, prior_turns) or changed
+    changed = carry_change_periods(state, triage, prior_turns) or changed
     changed = keep_pronoun_subject(state, triage, prior_turns) or changed
     if triage["kind"] == "data" and festivals.resolve(state["question"]):
         # 'since Diwali': the festival's date pinned by code (resolvers/festivals.py) -- the resolved question

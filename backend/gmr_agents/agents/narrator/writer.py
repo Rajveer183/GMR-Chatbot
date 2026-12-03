@@ -216,6 +216,10 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
     if stated:
         parts.append(stated)
         _step(state, "premise_check", time.perf_counter())
+    none_passed = wording_check.no_group_passed(plan.get("sql"), result.get("result"))
+    if none_passed:
+        parts.append(none_passed)
+        _step(state, "no_group_passed", time.perf_counter())
     window = date_window(plan, result.get("result"))
     if window:
         parts.append(window)
