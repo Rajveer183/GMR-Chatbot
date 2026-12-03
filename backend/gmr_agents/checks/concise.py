@@ -229,6 +229,17 @@ def _lower_label(label: str) -> str:
     return label[:1].lower() + label[1:] if len(label) > 1 and label[1:2].islower() else label
 
 
+def _plain_label(label: str, first: bool = False) -> str:
+    """'Eligible Pending SAT' -> 'eligible pending SAT' (Title-Case words lowered, acronyms kept); the first label
+    of a line keeps a capital: 'Installed Not SAT' -> 'Installed not SAT'. 'SAT done' stays 'SAT done'."""
+    words = label.split(" ")
+    out = [w if (w[:1].isupper() and w[1:2].isupper()) or not w[:1].isupper() else w.lower() for w in words]
+    text = " ".join(out)
+    if first:
+        return text[:1].upper() + text[1:]
+    return _lower_label(text)
+
+
 def _metric(sent: str):
     """(label, total, [(name, value)]) of a 'Label: total (NAME n; NAME n)' sentence, else None."""
     m = _METRIC_SENT_RE.match(sent.strip())
@@ -262,26 +273,69 @@ def _pivot(sents: list[str]) -> list[str] | None:
         return None
     names = [n for n, _ in run[0][2]]
     labels = [r[0] for r in run]
-
-    def ints(vals):
-        return [_int(v) for v in vals]
-
-    def whole_and_parts(vals) -> bool:
-        n = ints(vals)
-        return None not in n and n[0] == sum(n[1:])
-
     totals = [r[1] for r in run]
     per_place = [[r[2][k][1] for r in run] for k in range(len(names))]
+    head, rows = _pivot_lines(labels, totals, names, per_place)
+    return [*sents[:start], head, *rows, *sents[start + len(run):]]
+
+
+def _pivot_lines(labels: list[str], totals: list[str], names: list[str],
+                 per_place: list[list[str]]) -> tuple[str, list[str]]:
+    """Headline + one '• NAME – ...' bullet per place. When the first measure is the sum of the others (the total
+    and every place) the parts go in brackets after the whole; otherwise every measure is named."""
+    def whole_and_parts(vals) -> bool:
+        n = [_int(v) for v in vals]
+        return None not in n and n[0] == sum(n[1:])
+
+    first, rest = _plain_label(labels[0], first=True), [_plain_label(lb) for lb in labels]
     if whole_and_parts(totals) and all(whole_and_parts(v) for v in per_place):
         def brackets(vals):
-            return ", ".join(f"{v} {_lower_label(lb)}" for v, lb in zip(vals[1:], labels[1:]))
-        head = f"{labels[0]}: {totals[0]} ({brackets(totals)})."
+            return ", ".join(f"{v} {lb}" for v, lb in zip(vals[1:], rest[1:]))
+        head = f"{first}: {totals[0]} ({brackets(totals)})."
         rows = [f"• {nm} – {v[0]} ({brackets(v)})." for nm, v in zip(names, per_place)]
     else:
-        head = "; ".join(f"{lb if i == 0 else _lower_label(lb)}: {t}" for i, (lb, t) in enumerate(zip(labels, totals))) + "."
-        rows = [f"• {nm} – " + ", ".join(f"{_lower_label(lb)} {v}" for lb, v in zip(labels, vals)) + "."
+        head = "; ".join(f"{first if i == 0 else lb}: {t}" for i, (lb, t) in enumerate(zip(rest, totals))) + "."
+        rows = [f"• {nm} – " + ", ".join(f"{lb} {v}" for lb, v in zip(rest, vals)) + "."
                 for nm, vals in zip(names, per_place)]
-    return [*sents[:start], head, *rows, *sents[start + len(run):]]
+    return head, rows
+
+
+# 'Installed Not SAT: 207,207; Eligible Pending SAT: 96,372; Not Yet Due: 110,835.'
+_LABELLED_TOTAL_RE = re.compile(rf"^(?P<label>[A-Za-z][^:\d();]{{0,60}}?):\s+(?P<val>{_FIG})$")
+# 'Zone-wise: ETAH 62,694 / 37,545 / 25,149; FIROZABAD 40,377 / 19,725 / 20,652.'
+_SLASH_LEAD_RE = re.compile(r"^(?P<lead>[A-Za-z][^\d:;]{2,40}):\s+(?P<body>.+)$")
+_SLASH_SEP = r"[   ]*/[   ]*"
+_SLASH_ITEM_RE = re.compile(rf"^(?P<name>[A-Za-z][^\d:;/()]{{0,50}}?)[   ]+(?P<vals>{_FIG}(?:{_SLASH_SEP}{_FIG})+)$")
+
+
+def _slash(sents: list[str]) -> list[str] | None:
+    """'L1: t1; L2: t2; L3: t3.' followed by 'Zone-wise: A a1 / a2 / a3; B b1 / b2 / b3.' (3 Dec live, Agra pending
+    SAT zone-wise) -> the same headline + one bullet per place as _pivot, the lead-in on its own line. Every item
+    must carry exactly one figure per labelled total, else nothing changes. Same figures, same order."""
+    for i in range(len(sents) - 1):
+        heads = [_LABELLED_TOTAL_RE.match(p.strip()) for p in sents[i].strip().rstrip(".").split(";")]
+        if len(heads) < 2 or not all(heads):
+            continue
+        k = len(heads)
+        body, lead = sents[i + 1].strip().rstrip("."), None
+        lm = _SLASH_LEAD_RE.match(body)
+        if lm and _SLASH_ITEM_RE.match(lm.group("body").split(";")[0].strip()):
+            lead, body = lm.group("lead").strip(), lm.group("body")
+        names, per_place = [], []
+        for item in body.split(";"):
+            m = _SLASH_ITEM_RE.match(item.strip())
+            vals = re.split(_SLASH_SEP, m.group("vals")) if m else []
+            if len(vals) != k:
+                names = []
+                break
+            names.append(m.group("name").strip())
+            per_place.append(vals)
+        if len(names) < 2:
+            continue
+        head, rows = _pivot_lines([h.group("label").strip() for h in heads], [h.group("val") for h in heads],
+                                  names, per_place)
+        return [*sents[:i], head, *([f"{lead}:"] if lead else []), *rows, *sents[i + 2:]]
+    return None
 
 
 def _split_head(head: str, rest: list[str]) -> tuple[str, list[str]]:
@@ -291,6 +345,116 @@ def _split_head(head: str, rest: list[str]) -> tuple[str, list[str]]:
     if m and _ITEM_RE.match(m.group(2)) and rest and all(_ITEM_RE.match(s) for s in rest):
         return m.group(1).rstrip() + ":", [m.group(2), *rest]
     return head, rest
+
+
+# '• Zone‑wise: ETAH 62,694 (...)' followed by '• FIROZABAD 40,377 (...)' bullets.
+_BULLET_LEAD_RE = re.compile(r"^(?:•\s+)?(?P<lead>[A-Za-z](?:[^\d:•]|\d(?![\d,.]))(?:[^\d:•]|(?<![\d,.])\d(?![\d,.])){1,79}):\s+(?P<item>[A-Z][^\d:]{0,50}?\s[–—-]?\s?₹?\d.*)$")
+_BULLET_ITEM_RE = re.compile(r"^•\s+[A-Z][^\d:]{0,50}?\s[–—-]?\s?₹?\d")
+
+
+def _split_bullet_lead(text: str) -> str:
+    """A lead-in glued to the first place of a breakdown ('• Zone‑wise: ETAH 62,694 (...)', 3 Dec live) when the
+    next bullets are places of the same shape -> 'Zone‑wise:' on its own line and ETAH as a bullet like the others."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        m = _BULLET_LEAD_RE.match(line.strip())
+        nxt = [ln.strip() for ln in lines[i + 1:] if ln.strip()]
+        if m and nxt and _BULLET_ITEM_RE.match(nxt[0]):
+            lines[i:i + 1] = [f"{m.group('lead').rstrip()}:", f"• {m.group('item')}"]
+            return "\n".join(lines)
+    return text
+
+
+# One item of an inline breakdown: 'ETAH 62,694', 'SAT-1: 142,283', 'FIROZABAD (19,725)', 'AEW – 17,099 meters',
+# 'AEW 3,093,366 installed, 2,841,201 SAT done' (semicolon lists carry more after the first figure).
+_NAME = r"(?:[A-Z]|\d[A-Z])[^:;()–—]{0,60}?(?:\s\([A-Za-z ]{1,20}\))?"
+_VAL = r"(?:(?:Rs\.?|INR|₹)\s?)?(?!(?:19|20)\d\d\b(?![.,%]\d|%))₹?\d[\d,]*(?:\.\d+)?%?"
+_SIMPLE_ITEM_RE = re.compile(rf"^(?:and\s+)?(?P<name>{_NAME})(?:\s*[:–—-]\s+|\s*\(\s*|\s+|:\s*)(?P<val>{_VAL})"
+                             rf"(?P<tail>\s*\)|\s+[A-Za-z%][\w%‑ -]{{0,25}})?$")
+_RICH_ITEM_RE = re.compile(rf"^(?:and\s+)?(?P<name>{_NAME})(?:\s*[:–—-]\s+|\s+|:\s*)(?P<val>{_VAL}.*)$")
+_NUMBERED_RE = re.compile(r"(?:^|\s)(\d{1,2})\)\s+")
+_LEAD_END_RE = re.compile(r"(?::\s+|\s(?:are|were|is)\s+(?=[A-Z0-9]))")
+_LIST_MIN_ITEMS = 3
+_RANK_RE = re.compile(r"\d{1,2}\. ")
+
+
+_NAME_LINKS = frozenset("to of and in per by & /".split())
+
+
+def _clean_name(name: str) -> bool:
+    """A place / category / item name ('ETAH', 'DI to Agency', 'SAT-10', 'EDD KUNDA,PRATAPGARH'), not a clause
+    ('AGRA has', 'Kashi led at', 'Good ≤', 'POOR 80,011 meters')."""
+    words = name.split()
+    if not words or not re.search(r"[\w)]$", name) or re.search(r"(?:^|\s)(?!(?:19|20)\d\d(?:\s|$))\d[\d,.]*%?(?:\s|$)", name):
+        return False
+    return all(w[:1].isupper() or w[:1].isdigit() or w.lower() in _NAME_LINKS or w.startswith("(")
+               or w.endswith(")") for w in words)
+
+
+def _items(text: str) -> list[tuple[str, str]] | None:
+    """[(name, figure text)] of a whole inline list, else None. Semicolons first (each item may carry more than
+    one figure); else commas, with 'and' before the last."""
+    text = text.strip().rstrip(".")
+    numbered = _NUMBERED_RE.split(text)
+    nums: list[str] = []
+    if len(numbered) >= 2 * _LIST_MIN_ITEMS + 1 and not numbered[0].strip():
+        parts, nums = [p.strip() for p in numbered[2::2]], numbered[1::2]
+        regex = _RICH_ITEM_RE
+    elif text.count(";") >= _LIST_MIN_ITEMS - 1:
+        parts, regex = [p.strip() for p in text.split(";")], _RICH_ITEM_RE
+    else:
+        parts = re.split(r",\s+(?:and\s+)?|\s+and\s+(?=(?:[A-Z]|\d[A-Z]))", text)
+        regex = _SIMPLE_ITEM_RE
+    if len(parts) < _LIST_MIN_ITEMS:
+        return None
+    out = []
+    for k, p in enumerate(parts):
+        m = regex.match(p)
+        if not m or len(m.group("name").split()) > 7:
+            return None
+        val = m.group("val").strip()
+        tail = (m.groupdict().get("tail") or "").strip()
+        name = re.sub(r"\s+at$", "", m.group("name").strip())  # 'AGRA at 89.06%' -> AGRA – 89.06%
+        if _clean_name(name):
+            item = f"{name} – " + (f"{val} {tail}".strip() if tail and tail != ")" else val)
+        else:  # 'AGRA has 1,637,409 MI', 'Kashi led at 3.4': a sentence, not a name -- the writer's words stay
+            item = re.sub(r"^and\s+", "", p.rstrip(";, "))
+            item = item[:1].upper() + item[1:]
+        out.append((name, f"{nums[k]}. {item}" if nums else item))
+    names = [n for n, _ in out]
+    return out if len(set(names)) == len(names) else None
+
+
+def _inline_list(sents: list[str]) -> list[str] | None:
+    """A breakdown written inline -- 'SAT percentage by project: AGRA 88.99%, KASHI 87.86%, TRIVENI 86.53%, Total
+    87.89%.' -> the lead-in on its own line and one '• NAME – figure' bullet per item, like the zone answer the user
+    approved (3 Dec). Sentences before it stay as the headline, sentences after it go on their own lines. A
+    'Total' item moves into the lead-in. Every figure is kept, or nothing changes."""
+    for i, s in enumerate(sents):
+        body = s.strip()
+        cands = [(body[:m.start()].strip(), body[m.end():]) for m in _LEAD_END_RE.finditer(body)]
+        cands.append(("", body))
+        for lead, rest in cands:
+            items = _items(rest)
+            if not items:
+                continue
+            total = [v.split(" – ", 1)[1] for n, v in items if n.lower() in ("total", "overall") and " – " in v]
+            items = [(n, v) for n, v in items if not (n.lower() in ("total", "overall") and " – " in v)]
+            if len(items) < _LIST_MIN_ITEMS:
+                continue
+            if lead:
+                lead = lead.rstrip(":").rstrip()
+                if total:
+                    lead += f" (total {total[0]})"
+                lead += ":"
+            elif total:
+                lead = f"Total {total[0]}:"
+            rows = [("" if _RANK_RE.match(v) else "• ") + v for _, v in items]
+            out = [*([" ".join(sents[:i])] if i else []), *([lead] if lead else []), *rows, *sents[i + 1:]]
+            if sorted(_NUM_RE.findall(" ".join(out))) != sorted(_NUM_RE.findall(" ".join(sents))):
+                return None
+            return out
+    return None
 
 
 def layout(text: str) -> str:
@@ -303,10 +467,12 @@ def layout(text: str) -> str:
 
     raw = str(text or "")
     body = raw.strip()
-    if not body or "\n" in body or "|" in body or "`" in body:
+    if "\n" in body and "|" not in body and "`" not in body:
+        return _split_bullet_lead(raw)
+    if not body or "|" in body or "`" in body:
         return raw
     sents = sentences(body)
-    pivoted = _pivot(sents)
+    pivoted = _slash(sents) or _pivot(sents) or _inline_list(sents)
     if pivoted:
         return "\n".join(pivoted)
     if len(body.split()) < _LAYOUT_MIN_WORDS or len(sents) < _LAYOUT_MIN_SENTS:

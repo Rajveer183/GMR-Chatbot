@@ -317,3 +317,16 @@ def group_digits(text: str, frames: list) -> str:
             return m.group(0)   # a year, unless it is plainly a count ('Jun 2025: 1958', '1958 meters')
         return f"{n:,}"
     return _BARE_INT.sub(fix, text)
+
+
+_ECHOED_MONEY = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)\s*\(\s*(?:rs\.?|inr|₹)\s*(\d[\d,]*(?:\.\d+)?)\s*\)", re.I)
+
+
+def drop_echoed_money(text: str) -> str:
+    """'207,207 (Rs 207,207)': the same number repeated in brackets as rupees. 3 Dec live: a meter count came
+    back with this tail (1 of 15,446 logged answers). A bracketed copy of the figure just stated never adds
+    anything, and as Rs it gives a count a money unit -- dropped by code."""
+    def keep(m: re.Match) -> str:
+        same = m.group(1).replace(",", "") == m.group(2).replace(",", "")
+        return m.group(1) if same else m.group(0)
+    return _ECHOED_MONEY.sub(keep, text)

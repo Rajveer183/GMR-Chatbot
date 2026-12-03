@@ -24,6 +24,9 @@ is left as it was: the check still flags it and the repair runs as before. No pr
     <col> = (SELECT MAX(<col>) FROM hes_gold.<card>) -> <col> = TECHNICAL_DEFAULT_MONTH (2 Dec, R10 audit).
   * 'Unmapped' bucket in a non-technical place ranking (entity_check 'ranks real places only'): adds
     NULLIF(TRIM(<place>), '') IS NOT NULL to the WHERE of the SELECT that groups by the place (2 Dec, R10 audit).
+  * Pending-SAT count without its split (entity_check 'needs the total AND its split', 3 Dec): a one-table SUM over
+    one snapshot (optional place filter / one place grouping) is rebuilt as the verified whole + split SQL.
+  * SAT place list sorted by a part (3 Dec, P2-3): the top-level ORDER BY key becomes the asked metric.
 """
 
 from __future__ import annotations
@@ -485,6 +488,126 @@ def sat_sort_by_asked_metric(question: str, sql: str) -> str:
     return sql[:lo] + text + sql[hi:]
 
 
+# --------------------------------------------------------------------------- pending-SAT count without its split
+
+_SAT_SPLIT_PROBLEM = "a count of meters without / pending SAT needs the total AND its split"
+_SAT_COMMON_COLUMNS = {"project", "discom", "zone", "circle", "division", "sub_division", "category", "meter_type"}
+_SAT_AGEING = "gold_non_sat_ageing_snapshot"
+_SAT_MI = "gold_mi_sat_invoice_snapshot"
+
+
+def _sat_split_parts(sql: str):
+    """(filters, place column, rollup, limit) of a one-table pending-SAT count the split can be rebuilt from, else None.
+    Accepted: one SELECT (no CTE / JOIN / UNION / subquery) FROM one of the two snapshots; every output is SUM over
+    meter_count (FILTERs allowed -- age bands are dropped with them) or the one place column / its GROUPING label;
+    WHERE = AND of conditions on columns both snapshots have (plus sat_stage IS NULL on the MI-vs-SAT one);
+    GROUP BY nothing, or one such column (plain or ROLLUP)."""
+    import sqlglot
+    from sqlglot import exp
+    try:
+        tree = sqlglot.parse_one(sql, dialect="postgres")
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(tree, exp.Select) or tree.args.get("with") or tree.args.get("joins") \
+            or tree.find(exp.Union) or len(list(tree.find_all(exp.Select))) != 1:
+        return None
+    tables = [t.name.lower() for t in tree.find_all(exp.Table)]
+    if len(tables) != 1 or tables[0] not in (_SAT_AGEING, _SAT_MI):
+        return None
+    group = tree.args.get("group")
+    place, rollup = None, False
+    if group:
+        cols = [c.name.lower() for c in group.find_all(exp.Column)]
+        rollup = bool(group.args.get("rollup")) or bool(group.find(exp.Rollup))
+        if len(set(cols)) != 1 or cols[0] not in _SAT_COMMON_COLUMNS or group.args.get("cube") \
+                or group.args.get("grouping_sets"):
+            return None
+        place = cols[0]
+    for e in tree.expressions:
+        inner = e.this if isinstance(e, exp.Alias) else e
+        names = {c.name.lower() for c in inner.find_all(exp.Column)}
+        aggs = list(inner.find_all(exp.AggFunc))
+        if place and names == {place} and aggs and all(isinstance(a, exp.Grouping) for a in aggs):
+            continue  # the ROLLUP label: CASE WHEN GROUPING(place) = 1 THEN 'Total' ELSE ... END
+        if aggs:
+            sums = list(inner.find_all(exp.Sum))
+            if not sums or any(not isinstance(s.this, exp.Column) or s.this.name.lower() != "meter_count" for s in sums):
+                return None
+        elif not (place and names == {place}):
+            return None
+    filters = []
+    where = tree.args.get("where")
+    if where:
+        def conjuncts(node):
+            return conjuncts(node.left) + conjuncts(node.right) if isinstance(node, exp.And) else [node]
+        for c in conjuncts(where.this):
+            names = {col.name.lower() for col in c.find_all(exp.Column)}
+            text = c.sql(dialect="postgres")
+            if tables[0] == _SAT_MI and re.fullmatch(r"(?i)\s*sat_stage\s+is\s+null\s*", text):
+                continue
+            if not names or not names <= _SAT_COMMON_COLUMNS or c.find(exp.Select) or isinstance(c, exp.Or):
+                return None
+            filters.append(text)
+    limit = tree.args.get("limit")
+    return filters, place, rollup, (limit.sql(dialect="postgres") if limit else "")
+
+
+def sat_split_rebuild(question: str, sql: str) -> str:
+    """P3-2 (3 Dec): a plain pending-SAT count that reads only one figure. The entity check's split rule
+    ('needs the total AND its split', same trigger: this runs it) was the top repeat repair since 30 Nov -- 9 of 19
+    first-attempt failures still failing under current code, every one the same simple shape (one SUM over the
+    Non-SAT card or the MI-vs-SAT snapshot, an optional place filter, an optional ROLLUP by one place), each costing a
+    ~7.7k-token LLM round. The split is rebuilt exactly as the rule's hint and the verified examples write it: the
+    overall shape of 'How many installed meters have not yet cleared SAT?' or the project-wise shape of 'SAT pending
+    count project-wise', with the same place filter in both snapshots and sorted by the whole. Anything outside that
+    shape is left for the repair as before."""
+    low = (sql or "").lower()
+    if not low or (_SAT_AGEING not in low and _SAT_MI not in low) or not pending_sat_count_question(question or ""):
+        return sql
+    if _ELIGIBLE_Q_RE.search(question) or _NOT_YET_DUE_Q_RE.search(question):
+        return sql  # a part was named ('eligible meters in Agra still pending SAT'): left to the rule's repair
+    from gmr_agents.checks import entity_check as _E
+    try:
+        if not any(p.startswith(_SAT_SPLIT_PROBLEM) for p in _E.check(question or "", [sql])):
+            return sql
+    except Exception:  # noqa: BLE001
+        return sql
+    parts = _sat_split_parts(sql)
+    if not parts:
+        return sql
+    filters, place, rollup, limit = parts
+    where = (" WHERE " + " AND ".join(filters)) if filters else ""
+    if place is None:
+        eligible = f"(SELECT SUM(meter_count) FROM public.{_SAT_AGEING}{where})"
+        new = (f"SELECT SUM(meter_count) AS total_mi,\n"
+               f"       SUM(meter_count) FILTER (WHERE sat_stage IS NULL) AS installed_not_sat_total,\n"
+               f"       {eligible} AS of_which_eligible_pending_sat,\n"
+               f"       SUM(meter_count) FILTER (WHERE sat_stage IS NULL)\n"
+               f"         - {eligible} AS of_which_not_yet_due\n"
+               f"FROM public.{_SAT_MI}{where}")
+    else:
+        label = (f"CASE WHEN GROUPING(u.{place}) = 1 THEN 'Total' ELSE UPPER(u.{place}) END" if rollup
+                 else f"UPPER(u.{place})")
+        new = (f"SELECT {label} AS {place},\n"
+               f"       SUM(u.not_sat) AS installed_not_sat, SUM(u.pending) AS eligible_pending_sat,\n"
+               f"       SUM(u.not_sat) - SUM(u.pending) AS not_yet_due\n"
+               f"FROM (SELECT LOWER({place}) AS {place}, CASE WHEN sat_stage IS NULL THEN meter_count ELSE 0 END "
+               f"AS not_sat, 0 AS pending\n"
+               f"      FROM public.{_SAT_MI}{where}\n"
+               f"      UNION ALL\n"
+               f"      SELECT LOWER({place}), 0, meter_count FROM public.{_SAT_AGEING}{where}) u\n"
+               f"GROUP BY {'ROLLUP (u.' + place + ')' if rollup else 'u.' + place}\n"
+               f"ORDER BY {'GROUPING(u.' + place + ') DESC, ' if rollup else ''}installed_not_sat DESC")
+    if limit:
+        new += f"\n{limit}"
+    try:
+        if any(p.startswith(_SAT_SPLIT_PROBLEM) for p in _E.check(question or "", [new])):
+            return sql
+    except Exception:  # noqa: BLE001
+        return sql
+    return new
+
+
 def fix(question: str, sql: str, catalog=None) -> str:
     """The SQL with every mechanical fix applied (unchanged when none applies). Never raises."""
     if not sql:
@@ -493,6 +616,7 @@ def fix(question: str, sql: str, catalog=None) -> str:
                  lambda s: lpf_ageing(question or "", s), rollup_unmapped_total, not_sat_unfiltered,
                  default_month_one_value, lambda s: technical_latest_month(s, catalog),
                  lambda s: unmapped_place_ranking(question or "", s),
+                 lambda s: sat_split_rebuild(question or "", s),
                  lambda s: sat_sort_by_asked_metric(question or "", s)):
         try:
             sql = step(sql)

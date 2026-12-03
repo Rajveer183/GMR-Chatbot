@@ -48,6 +48,20 @@ def leaks(text: str) -> str:
     return out[:1].upper() + out[1:] if out != (text or "").strip() else out
 
 
+_SELF_TALK_RE = re.compile(r"[\[(]\s*(?:wait|hmm+|oops|correction|actually|let me|i mean|scratch that|no,)\b", re.I)
+
+
+def drop_self_talk(text: str) -> str:
+    """A sentence carrying the model's own mid-answer correction is dropped whole: its figures are unreliable.
+    3 Dec live: 'PRAYAGRAJ II led with 11,382 installations and 3.09 [Wait, PRAYAGRAJ II has 2.9] productivity'
+    -- 3.09 was PRAYAGRAJ I's. Nothing else changes; an answer that is only that sentence is kept."""
+    if not text or not _SELF_TALK_RE.search(text):
+        return text
+    from gmr_agents.checks.format_check import sentences
+    kept = [s for s in sentences(text) if not _SELF_TALK_RE.search(s)]
+    return " ".join(kept) if kept else text
+
+
 def vocabulary(frames: list, given: str) -> set[str]:
     words: set[str] = set()
     for df in frames:

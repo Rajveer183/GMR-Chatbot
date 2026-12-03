@@ -18,9 +18,9 @@ from gmr_agents.checks import (concise, extreme_check, format_check, freshness, 
 import logging
 from gmr_agents.agents.common import _ALL_TIME_LEAD_RE, _ANSWER_ROWS, _PAST_DATE_RE, _PERIOD_RE, _emit, _step, _today
 from gmr_agents.agents.followups import _followup_options, _options_text, _pick_followups
-from gmr_agents.presentation.analyst import clear_date, date_window, month_to_date, partial_periods, month_spans, stated_figures, result_facts, result_preview, short_weeks, overall_and_parts, declared_parts
+from gmr_agents.presentation.analyst import clear_date, date_window, month_to_date, partial_periods, month_spans, stated_figures, result_facts, result_preview, short_weeks, overall_and_parts, declared_parts, place_name_clash
 from gmr_agents.presentation.blocks import _tidy_ts, month_words
-from gmr_agents.presentation import drivers as _drivers, investigate as _investigate, stats as _stats
+from gmr_agents.presentation import breakdown as _breakdown, drivers as _drivers, investigate as _investigate, stats as _stats
 
 log = logging.getLogger("gmr_agents.llm_pipeline")  # same logger name as before the split
 
@@ -152,6 +152,9 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
     whole = declared_parts(plan.get("sql"), result.get("result"), business_rules.compositions())  # R16
     if whole:
         facts = f"{facts}\n{whole}" if facts else whole
+    clash = place_name_clash(plan.get("sql"), result.get("result"))  # 3 Dec: AGRA zone vs Agra project
+    if clash:
+        facts = f"{facts}\n{clash}" if facts else clash
     parts.append(f"RESULT ({n} row(s){more}; total available: {result.get('group_count')}):\n"
                  + injection.wrap(preview, "database"))
     options = _followup_options(triage)
@@ -384,6 +387,8 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
             log.warning("answer: summary still has unsupported numbers %s", left)
         if state.get("emit") is not None:
             _emit(state, "summary_replace", text=summary)
+    summary = number_check.drop_echoed_money(summary)  # 3 Dec: '207,207 (Rs 207,207)' on a meter count
+    insights = [number_check.drop_echoed_money(i) for i in insights]
     # Month-years the result / question never had ('October 2025' for 2026 data): corrected in code.
     summary, wrong_years = year_check.fix(summary, frames, given)
     insights = [year_check.fix(i, frames, given)[0] for i in insights]
@@ -435,7 +440,7 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
     # A failure here must never cost the answer (12 Nov: a float cell crashed vocabulary() -> 'Something went wrong').
     cleaned, causes = summary, []
     try:
-        cleaned = wording_check.leaks(summary)
+        cleaned = wording_check.drop_self_talk(wording_check.leaks(summary))
         vocab = wording_check.vocabulary(frames, given)
         causes = wording_check.unsupported_causes(cleaned, vocab)
         cleaned = wording_check.drop_sentences(cleaned, causes)
@@ -444,7 +449,7 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         cleaned = wording_check.strip_phrases(cleaned, bases)
         causes = [*causes, *bases]
         insights = [i for i in insights if not wording_check.unsupported_bases(i, frames, state["question"])]
-        insights = [wording_check.leaks(i) for i in insights]
+        insights = [wording_check.leaks(i) for i in insights if not wording_check._SELF_TALK_RE.search(i)]
         insights = [i for i in insights if not wording_check.unsupported_causes(i, vocab)]
     except Exception:
         log.warning("answer: wording check failed", exc_info=True)
@@ -500,6 +505,14 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         if not fmt:
             # A long one-block answer laid out: headline line, then bullets (a breakdown) or one sentence per line.
             clear = concise.layout(clear)
+            if not (extras or analysis or inv_text or len(triage.get("parts") or []) > 1):
+                # A breakdown result (one row per zone / OEM / month ...): headline + one bullet per row, by code
+                # from the result (user, 3 Dec) -- presentation/breakdown.py.
+                try:
+                    clear = _breakdown.lay_out(clear, result.get("result"), plan.get("labels"), spans,
+                                               f"{state['question']} || {triage['question']}")
+                except Exception:
+                    log.warning("answer: breakdown bullets failed", exc_info=True)
         if clear != summary:
             _step(state, "readability", time.perf_counter(), split=clear.count(".") - summary.count("."),
                   jargon=expanded or None)

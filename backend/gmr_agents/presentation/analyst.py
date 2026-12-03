@@ -384,6 +384,46 @@ def headline_column(df: pd.DataFrame | None) -> tuple[str, list[str]] | None:
     return None
 
 
+# Projects that have a zone of the same name (hes/wfm hierarchy: Agra project = AGRA, ALIGARH, ETAH, FIROZABAD,
+# MATHURA zones). Kashi and Triveni have no zone named after them.
+_PROJECT_NAMED_ZONES = ("agra",)
+
+
+def place_name_clash(sql: str | None, df: pd.DataFrame | None) -> str:
+    """A zone-wise result inside a project that has a zone of its own name. 3 Dec live: 'SAT pending meters
+    zone-wise in Agra' (SQL filtered project = 'agra', rows Total + 5 zones) was answered 'Installed meters not yet
+    SAT in Agra: 26,850' -- the AGRA zone row, not the project's Total 207,207. Same slip in 8 logged answers since
+    October ('Agra project has 13,159 eligible meters', 'In Agra, 2,125 escalations ...'). Said by code: which row
+    is the zone and which figure is the project."""
+    if not sql or not isinstance(df, pd.DataFrame) or df.empty or len(df.columns) < 2:
+        return ""
+    low = str(sql).lower()
+    lines = []
+    for proj in _PROJECT_NAMED_ZONES:
+        if not re.search(rf"\b(?:project|cluster)\s*\)?\s*(?:=|in\s*\()\s*'{proj}'", low):
+            continue
+        label = next((c for c in df.columns if str(c).lower() in ("zone", "zone_name")), None)
+        if label is None:
+            continue
+        labels = df[label].astype(str).str.strip().str.lower()
+        if not (labels == proj).any():
+            continue
+        nums = [c for c in df.columns if c != label and pd.api.types.is_numeric_dtype(df[c])]
+        total = df[labels == "total"]
+        if nums and not total.empty:
+            first = nums[0]
+            val = total.iloc[0][first]
+            shown = f"{val:,.0f}" if float(val).is_integer() else f"{val:,.2f}"
+            where = f"The {proj.title()} project's figure is the Total row ({first} = {shown})"
+        else:
+            where = f"No row here is the {proj.title()} project as a whole"
+        lines.append(f"'{proj.upper()}' in the {label} column is the {proj.title()} ZONE, one of the zones of the "
+                     f"{proj.title()} project -- not the project. {where}; call the {proj.upper()} row "
+                     f"'{proj.title()} zone', and the whole (summary and insights, e.g. shares 'of all ... in "
+                     f"{proj.title()}') '{proj.title()} project', never '{proj.title()} zone'.")
+    return "\n".join(lines)
+
+
 def overall_and_parts(sql: str | None, df: pd.DataFrame | None) -> str:
     """A one-row result whose SQL has one COUNT / SUM and the same aggregate FILTERed two or more times: the plain
     column is the overall figure and the FILTERed ones are its parts. Said by code because nothing else says it --
