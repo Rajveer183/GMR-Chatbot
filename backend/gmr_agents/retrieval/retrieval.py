@@ -414,16 +414,49 @@ def rrf_fuse(rankings: dict[str, dict[str, int]], weights: dict[str, float], k: 
     return fused
 
 
+_TIE_ROWS: dict[tuple[str, str], np.ndarray] = {}
+
+
+def _tie_token(tie_key) -> str | None:
+    """Cache identity of a tie key: its `version` (a bound method of an object carrying one -- e.g.
+    knowledge._TieKeys, whose version is a hash of every key) or else its qualified name."""
+    if tie_key is None:
+        return None
+    owner = getattr(tie_key, "__self__", None)
+    version = getattr(owner, "version", None)
+    return str(version) if version is not None else getattr(tie_key, "__qualname__", repr(tie_key))
+
+
+def _tie_rows(idx: dict, tie_key) -> np.ndarray:
+    """Per row: the rank of its item's tie key among all items of the index (0 = first among equals).
+    Memoised per (index content hash, tie key version)."""
+    memo_key = (idx["key"], _tie_token(tie_key))
+    hit = _TIE_ROWS.get(memo_key)
+    if hit is None:
+        owners = idx["owners"]
+        rank = {o: r for r, o in enumerate(sorted(set(owners), key=tie_key))}
+        hit = np.fromiter((rank[o] for o in owners), dtype=np.int64, count=len(owners))
+        if len(_TIE_ROWS) >= 16:
+            _TIE_ROWS.clear()
+        _TIE_ROWS[memo_key] = hit
+    return hit
+
+
 def search(name: str, items: list[tuple[str, list[str]]], query: str, k: int,
            rerank_query: str | None = None, debug: list | None = None,
-           allow=None) -> list[tuple[str, float]]:
+           allow=None, tie_key=None) -> list[tuple[str, float]]:
     """Top-k (item id, score) for query, best first. `query` may be synonym-expanded
     for recall; `rerank_query` (the plain question) drives reranking and fuzzy
     near-exact matching. `allow` (item ids) is a metadata pre-filter: only those
     items are ranked by BM25, embeddings and fuzzy matching, so items outside it
     cannot crowd the wanted ones out of the top k. Pass a list as `debug` to
     receive, per returned item, its BM25 rank, dense rank, RRF score, final rank
-    and source (bm25 / dense / both)."""
+    and source (bm25 / dense / both).
+
+    `tie_key` (item id -> sortable, a pure function of the item's CONTENT) breaks exact score ties at every
+    ranking step (BM25 order, dense order, fused order, near-exact order) instead of row position -- so
+    the order of equal-scoring items never depends on where they sit in the source file. Different scores
+    keep their order; without `tie_key` the ranking is exactly as before."""
     if not items or not str(query).strip():
         return []
     idx = _index(name, items)
@@ -441,7 +474,7 @@ def search(name: str, items: list[tuple[str, list[str]]], query: str, k: int,
             old.setdefault(o, []).append(t)
         fresh = frozenset(o for o, ts in old.items() if current.get(o) == ts)
         allow = fresh if allow is None else allow & fresh
-    cache_key = (name, idx["key"], stale, query, plain, k, _settings(), allow)
+    cache_key = (name, idx["key"], stale, query, plain, k, _settings(), allow, _tie_token(tie_key))
     cached = _RESULTS.get(cache_key) if debug is None else None
     if cached is not None:
         return cached
@@ -459,10 +492,26 @@ def search(name: str, items: list[tuple[str, list[str]]], query: str, k: int,
     bm = idx["bm25"].scores(words)
     if mask is not None:
         bm[~mask] = 0
-    add(np.argsort(-bm), bm, "bm25")
+    tie = None if tie_key is None else _tie_rows(idx, tie_key)
+    # np.lexsort: last key primary -- score descending, then the content tie key.
+    add(np.argsort(-bm) if tie is None else np.lexsort((tie, -bm)), bm, "bm25")
     if idx.get("vectors") is not None:
         qv = _query_vector(" ".join(words) if words != tokens(query) else query)
-        if qv is not None:
+        if qv is not None and tie is not None:
+            # The same exact cosine Top-N as below, but equal similarities (identical texts in two items)
+            # are ordered -- and cut at the N boundary -- by the tie key, not by row position.
+            rows = np.arange(len(idx["texts"])) if mask is None else np.flatnonzero(mask)
+            sims = np.zeros(len(idx["texts"]))
+            picked = np.array([], dtype=np.intp)
+            if len(rows):
+                row_sims = topk.cosine_similarities(qv, idx["vectors"][rows], assume_normalized=True)
+                order = np.lexsort((tie[rows], -row_sims))[:config.RETRIEVAL_VECTOR_TOP_N]
+                if config.RETRIEVAL_MIN_SIMILARITY is not None:
+                    order = order[row_sims[order] >= config.RETRIEVAL_MIN_SIMILARITY]
+                picked = rows[order]
+                sims[picked] = row_sims[order]
+            add(picked.astype(np.intp), sims, "dense")
+        elif qv is not None:
             # Exact cosine Top-K over the stored vectors (both sides already unit length):
             # one matrix-vector product + argpartition, no full sort (schema/topk.py).
             # With a filter, only the allowed rows are scored.
@@ -474,14 +523,15 @@ def search(name: str, items: list[tuple[str, list[str]]], query: str, k: int,
                 sims[rows[h["index"]]] = h["similarity"]
             add(np.array([rows[h["index"]] for h in hits], dtype=np.intp), sims, "dense")
     fused = rrf_fuse(rankings, weights, rrf_k)
-    ranked = sorted(fused.items(), key=lambda kv: -kv[1])
+    order_key = (lambda kv: -kv[1]) if tie_key is None else (lambda kv: (-kv[1], tie_key(kv[0])))
+    ranked = sorted(fused.items(), key=order_key)
 
     near = _near_exact(plain, idx)
     if allow is not None:
         near = {o: r for o, r in near.items() if o in allow}
     if near:
         # A near-exact wording match outranks everything (ratio 0.85..1, highest first).
-        top = sorted(near.items(), key=lambda kv: -kv[1])
+        top = sorted(near.items(), key=order_key)
         ranked = [(o, 10.0 + r) for o, r in top] + [kv for kv in ranked if kv[0] not in near]
 
     result = ranked[:k]

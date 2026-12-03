@@ -22,6 +22,7 @@ near-exact matching.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -387,8 +388,43 @@ def items(index: str) -> list[tuple[str, list[str]]]:
 
 
 def search(index: str, question: str, k: int, debug: list | None = None, allow=None) -> list[tuple[str, float]]:
+    tie = example_tie_keys().__getitem__ if index in _EXAMPLE_INDEXES else None
     return retrieval.search(index, items(index), business_rules.expand_query(question), k, rerank_query=question,
-                            debug=debug, allow=allow)
+                            debug=debug, allow=allow, tie_key=tie)
+
+
+class _TieKeys(dict):
+    """example id -> (content key, position); an id that is not a current example (an index trailing a
+    hot-reloaded YAML) sorts after every example, by its text. `version` (a hash of every key) is the
+    retrieval cache identity of this ordering."""
+
+    version = ""
+
+    def __missing__(self, item: str) -> tuple[str, int]:
+        return ("~" + str(item), 1 << 30)
+
+
+_TIE_MEMO: dict = {"src": None, "keys": _TieKeys()}
+
+
+def example_tie_keys() -> _TieKeys:
+    """Equal-score order of examples (P1-3): a hash of each example's own anchor wording and SQL
+    (business_rules.example_identity), so a tie no longer follows YAML position -- inserting, removing or
+    rewording one example cannot reorder two OTHER examples that tie. Extra phrasings / a note can be added
+    without moving an example. True duplicates (same anchor and SQL) fall back to their position, the only
+    order left between identical content. Rebuilt when examples.yaml is reloaded."""
+    exs = business_rules.examples()
+    # The example dicts live until examples.yaml is reloaded (held below, so their ids cannot be reused).
+    sig = tuple(map(id, exs))
+    if _TIE_MEMO["src"] != sig:
+        keys = _TieKeys((str(i), (business_rules.example_identity(ex), i)) for i, ex in enumerate(exs))
+        keys.version = hashlib.sha1(json.dumps(sorted(keys.items())).encode("utf-8")).hexdigest()
+        _TIE_MEMO.update(src=sig, keys=keys, held=exs)
+    return _TIE_MEMO["keys"]
+
+
+# Indexes whose items are examples (ids = positions in examples.yaml) -- the only ones given a content tie-break.
+_EXAMPLE_INDEXES = ("examples", "sql")
 
 
 def warm_all() -> dict[str, int]:
@@ -404,12 +440,14 @@ def examples_for(question: str, k: int) -> list[str]:
     """Example ids: the wording match fused with the SQL-pattern match (RRF)."""
     rrf_k = config.RETRIEVAL_RRF_K
     fused: dict[str, float] = {}
+    tie = example_tie_keys()
     for weight, hits in ((1.0, search("examples", question, k * 2)),
                          (config.RETRIEVAL_SQL_WEIGHT, search("sql", question, k * 2))):
         for rank, (item, score) in enumerate(hits):
             # Near-exact wording matches (score >= 10) keep their lead.
             fused[item] = fused.get(item, 0.0) + (score if score >= 10 else 0.0) + weight / (rrf_k + rank + 1)
-    return [i for i, _s in sorted(fused.items(), key=lambda kv: -kv[1])[:k]]
+    # Equal fused scores: the example's content key, not dict / YAML insertion order (P1-3).
+    return [i for i, _s in sorted(fused.items(), key=lambda kv: (-kv[1], tie[kv[0]]))[:k]]
 
 
 def schema_hints(question: str, tables: list[str] | None = None) -> str:

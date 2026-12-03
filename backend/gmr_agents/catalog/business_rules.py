@@ -127,6 +127,18 @@ def examples() -> list[dict]:
     return [e for e in (_load(EXAMPLES_PATH).get("examples") or []) if isinstance(e, dict) and e.get("sql")]
 
 
+def example_identity(ex: dict) -> str:
+    """A stable content key for one example: sha1 of its anchor wording (first `q`) and its SQL, whitespace
+    and case folded. Independent of the example's position in examples.yaml and of the process (unlike
+    hash()); used only to order examples whose retrieval scores are exactly equal (knowledge.example_tie_keys)."""
+    import hashlib
+
+    q = ex.get("q")
+    anchor = (q[0] if q else "") if isinstance(q, list) else (q or "")
+    norm = lambda t: " ".join(str(t).lower().split())
+    return hashlib.sha1(f"{norm(anchor)}\n{norm(ex.get('sql') or '')}".encode("utf-8")).hexdigest()
+
+
 def _example_items() -> list[tuple[str, list[str]]]:
     """(example id, its texts) -- every phrasing, plus the example's note (it names
     the KPI and its terms), as indexed by the hybrid retriever."""
