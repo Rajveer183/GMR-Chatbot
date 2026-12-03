@@ -7,8 +7,16 @@ from unittest import mock
 
 from shared import stt
 
+_REAL_LOCAL = stt._local   # setUp mocks stt._local; the real one is tested directly
+
 
 class TranscribeTests(unittest.TestCase):
+    def setUp(self):
+        # The local IndicConformer service is off in these tests (its own tests are below).
+        patcher = mock.patch.object(stt, "_local", return_value="")
+        self.local = patcher.start()
+        self.addCleanup(patcher.stop)
+
     def run_with(self, heard, *whisper_replies):
         calls = []
 
@@ -75,6 +83,30 @@ class TranscribeTests(unittest.TestCase):
                          {"language": "te", "text": "గత నెల"})
         self.assertIsNone(stt._parse_heard("sorry"))
         self.assertIsNone(stt._parse_heard(None))
+
+    def test_local_model_text_first_for_indian_language(self):
+        self.local.return_value = "కాశీలో ఎన్ని మీటర్ల సాట్ ఇంకా పెండింగ్లో ఉంది"
+        result, calls = self.run_with({"language": "te", "text": "Kasi lo enni meters"},
+                                      {"text": "కాసిలో ఎన్ని మేటర్ల", "language": "Telugu"})
+        self.assertEqual(result, {"text": "కాశీలో ఎన్ని మీటర్ల సాట్ ఇంకా పెండింగ్లో ఉంది", "language": "te"})
+        self.assertEqual(self.local.call_args.args[3], "te")
+        self.assertEqual(calls, [None])
+
+    def test_local_model_down_falls_back(self):
+        self.local.return_value = ""
+        result, _ = self.run_with({"language": "gu", "text": "કાશી જોનમાં કેટલી ફરિયાદો બાકી છે?"},
+                                  {"text": "x", "language": "Hindi"})
+        self.assertEqual(result, {"text": "કાશી જોનમાં કેટલી ફરિયાદો બાકી છે?", "language": "gu"})
+
+    def test_local_model_skipped_for_english_and_when_off(self):
+        with mock.patch.object(stt.config, "LOCAL_STT_URL", "http://127.0.0.1:9"),                 mock.patch.object(stt._LOCAL_SESSION, "post") as post:
+            self.assertEqual(_REAL_LOCAL(b"x", "q.wav", "audio/wav", "en"), "")
+            post.assert_not_called()
+        with mock.patch.object(stt.config, "LOCAL_STT_URL", ""), mock.patch.object(stt._LOCAL_SESSION, "post") as post:
+            self.assertEqual(_REAL_LOCAL(b"x", "q.wav", "audio/wav", "hi"), "")
+            post.assert_not_called()
+        with mock.patch.object(stt.config, "LOCAL_STT_URL", "http://127.0.0.1:9"),                 mock.patch.object(stt._LOCAL_SESSION, "post", side_effect=stt.requests.ConnectionError("down")):
+            self.assertEqual(_REAL_LOCAL(b"x", "q.wav", "audio/wav", "hi"), "")
 
     def test_in_script(self):
         self.assertTrue(stt.in_script("Show pending complaints in Kashi zone.", "en"))

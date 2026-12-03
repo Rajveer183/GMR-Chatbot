@@ -17,6 +17,10 @@ So the language comes from Gemini hearing the audio (STT_LANGUAGE_MODEL), Whispe
 auto-detect runs alongside as the fallback, and the text is Gemini's transcript when it
 is in that language's script, else Whisper transcribing again with the language fixed
 (Gemini sometimes writes Indian languages in Latin letters).
+
+3 Dec: for the Indian languages the text now comes first from a local open-source model,
+AI4Bharat IndicConformer (voice_stt/server.py, LOCAL_STT_URL): 1.4% character errors on 16
+clips in 8 languages vs Whisper's 20.7%. When it is off or down, the chain above is unchanged.
 """
 
 from __future__ import annotations
@@ -122,6 +126,36 @@ def _whisper(audio: bytes, filename: str, content_type: str, language: str | Non
         return None
 
 
+# Languages the local IndicConformer service (voice_stt/server.py) transcribes; English stays with Whisper.
+_LOCAL_LANGUAGES = {"hi", "bn", "mr", "ta", "te", "gu", "pa", "kn", "ml"}
+# A machine-wide HTTP(S)_PROXY / ALL_PROXY with no NO_PROXY (seen on a dev laptop) routes even
+# 127.0.0.1 through the proxy, which mangles the request (404). The service is local: never proxy it.
+_LOCAL_SESSION = requests.Session()
+_LOCAL_SESSION.trust_env = False
+
+
+def _local(audio: bytes, filename: str, content_type: str, language: str) -> str:
+    """The clip's text from the local open-source IndicConformer, or "" (off, unreachable, slow,
+    or an audio format it can't decode) so the next candidate is tried. 3 Dec on 16 clips in
+    8 languages: 1.4% character errors vs Whisper's 20.7%, ~0.5 s on a laptop CPU."""
+    if not config.LOCAL_STT_URL or language not in _LOCAL_LANGUAGES:
+        return ""
+    try:
+        response = _LOCAL_SESSION.post(f"{config.LOCAL_STT_URL}/transcribe", data={"language": language},
+                                 files={"file": (filename, audio, content_type or "application/octet-stream")},
+                                 timeout=config.LOCAL_STT_TIMEOUT or 8)
+    except requests.RequestException as exc:
+        log.info("local speech-to-text unavailable: %s", exc)
+        return ""
+    if response.status_code != 200:
+        log.warning("local speech-to-text HTTP %s: %s", response.status_code, response.text[:200])
+        return ""
+    try:
+        return _clean(response.json().get("text"))
+    except (ValueError, AttributeError):
+        return ""
+
+
 _HEAR_SYSTEM = (
     "Listen to the audio: one spoken question for an electricity-meter analytics chatbot. "
     "Identify the language spoken and transcribe it exactly, in that language's own script "
@@ -208,8 +242,10 @@ def transcribe(audio: bytes, filename: str = "speech.wav", content_type: str = "
         return None
     # The text: the first candidate written in the language's own script. Each source fails
     # some language -- Gemini writes Latin letters or broken JSON, Whisper forced to Malayalam
-    # wrote Gurmukhi -- so the later (extra-call) ones are only tried when needed.
+    # wrote Gurmukhi -- so the later (extra-call) ones are only tried when needed. The local
+    # IndicConformer goes first for Indian languages: it is trained on them and far more exact.
     candidates = [
+        ("indicconformer", lambda: _local(audio, filename, content_type, code)),
         ("audio model", lambda: (heard or {}).get("text") or ""),
         ("whisper", lambda: _clean(whisper.get("text")) if whisper is not None and whisper_code == code else ""),
         (f"whisper as {code}", lambda: _clean((_whisper(audio, filename, content_type, code) or {}).get("text"))),

@@ -1,0 +1,13 @@
+# voice_stt's own virtualenv (NOT the backend's): local IndicConformer speech-to-text on CPU.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+torchaudio==2.11.1+cpu
+transformers==5.25.1     # the model's loader subclasses PreTrainedModel
+onnxruntime==1.32.0
+numpy==2.4.6
+soundfile==0.14.0
+huggingface_hub==2.5.0
+python-dotenv==1.2.4
+fastapi==0.165.0
+uvicorn==0.55.0
+python-multipart==0.0.34

@@ -93,6 +93,10 @@ GROQ_STT_TIMEOUT = _float("GROQ_STT_TIMEOUT")
 # provider:model that HEARS the clip and names its language (Whisper's own label confuses
 # Hindi with Gujarati / Marathi / Punjabi / Bengali); empty = Whisper's label only.
 STT_LANGUAGE_MODEL = _env("STT_LANGUAGE_MODEL")
+# Local open-source IndicConformer service (backend/voice_stt/server.py) that writes the text of an
+# Indian-language clip once its language is known; empty = off (Whisper / audio model only).
+LOCAL_STT_URL = _env("LOCAL_STT_URL").rstrip("/")
+LOCAL_STT_TIMEOUT = _float("LOCAL_STT_TIMEOUT")
 
 # --- NVIDIA NIM (free tier) --------------------------------------------------
 NVIDIA_API_KEY = _env("NVIDIA_API_KEY")

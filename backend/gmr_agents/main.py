@@ -451,8 +451,9 @@ async def stream_speech(token: str) -> StreamingResponse:
 
 @app.post("/api/speech-to-text")
 def speech_to_text(file: UploadFile = File(...)) -> dict:
-    """The mic's recorded question as text, in whatever language was spoken (Groq Whisper via
-    shared/stt.py). Used with Auto-detect, where the browser recognizer can't tell the language."""
+    """The mic's recorded question as text, in whatever language was spoken (shared/stt.py: local
+    IndicConformer for Indian languages, Groq Whisper otherwise / as fallback). Used with Auto-detect,
+    where the browser recognizer can't tell the language."""
     from shared import stt
 
     if not stt.available():
