@@ -965,7 +965,7 @@ examples:
              SUM(meter_count) AS all_non_sat_meters
       FROM public.gold_non_sat_ageing_snapshot
 
-  - q: ["Which project is worst on pending SAT?", "which project has most meters pending SAT", "SAT pending project-wise"]
+  - q: ["Which project is worst on pending SAT?", "which project has most meters pending SAT"]
     suggest: "Which project is worst on pending SAT?"
     note: "'Worst' = highest eligible pending as % of its installed meters (pending_pct_of_mi); eligible pending = the Non-SAT Ageing card. Also give the count, and say if a different project has the higher count."
     sql: |
@@ -2398,7 +2398,7 @@ examples:
       FROM hes_gold.mapping_audit_feeder
       WHERE data_date = (SELECT MAX(data_date) FROM hes_gold.mapping_audit_summary)
 
-  - q: ["Mapping audit status of meter AL1157377", "which feeder is meter AL1157377 on", "AI based and index based feeder of a consumer", "outage match for meter X", "Outage match for consumer AL0500051", "What is the outage match of meter AL1157377 on its original feeder and on the reassigned feeder?", "why was meter X reassigned", "Why was meter AL4712235 reassigned to another feeder?", "Why did meter X move from feeder Y to another feeder?", "substation of consumer X"]
+  - q: ["Mapping audit status of meter AL1157377", "AI based and index based feeder of a consumer", "outage match for meter X", "Outage match for consumer AL0500051", "What is the outage match of meter AL1157377 on its original feeder and on the reassigned feeder?", "why was meter X reassigned", "Why was meter AL4712235 reassigned to another feeder?", "Why did meter X move from feeder Y to another feeder?"]
     note: "One consumer (latest month): verdict, index-based (declared) and AI-based (recommended) feeder with names, substation, and the outage matches 'dark of seen' for the declared and the best feeder -- the reason for the verdict. AI-based feeder is empty for REVIEW / NO DATA (undecided)."
     sql: |
       SELECT a.meter_no, a.data_date AS audit_month, a.verdict, a.cluster AS project, a.zone, a.sub_station,
@@ -5526,7 +5526,7 @@ examples:
       GROUP BY d.data_date, d.meter_no
       ORDER BY d.data_date
 
-  - q: ["Which zone, circle, division, substation, feeder and DT is meter AL1159584 on?", "meter AL1159584 kis feeder aur DT par laga hai?", "hierarchy of meter X", "meter details of X in HES"]
+  - q: ["Which zone, circle, division, substation, feeder and DT is meter AL1159584 on?", "meter AL1159584 kis feeder aur DT par laga hai?", "hierarchy of meter X", "meter details of X in HES", "which feeder is meter AL1157377 on", "which feeder is consumer AL1157049 on", "which DTR is meter X connected to", "substation of consumer X"]
     note: "dim_meter (current meters) UNION ALL dim_meter_replaced (swapped-out meters, with replaced_by / replaced_on). 52 MB."
     sql: |
       SELECT meter_no, category, smart_meter_type, consumer_id, discom_code, cluster AS project, zone, circle, division, sub_division,
@@ -6058,12 +6058,12 @@ examples:
       ORDER BY MIN(consumers)
 
   - q: ["Show the consumers connected to DT CHI/CHE/DT087", "consumers on DT meter AL1602143", "which consumers are under this transformer", "how many consumers does DT X feed"]
-    note: "One DT's consumers: the DT row LEFT JOIN its CONSUMER meters, so a DT with none still returns 0 (the DT meter itself is never counted as a consumer). DT meter serial -> its dtr_code from dim_meter."
+    note: "One DT's consumers: the DT row LEFT JOIN its CONSUMER meters, so a DT with none still returns 0 (the DT meter itself is never counted as a consumer). DT meter serial -> its dtr_code from dim_meter UNION ALL dim_meter_replaced (a replaced DT meter keeps its dtr_code)."
     sql: |
       WITH d AS (SELECT dtr_code, MAX(dtr_name) AS dtr_name, MIN(meter_no) AS dt_meter_no, MAX(feeder_code) AS feeder_code,
                         MAX(cluster) AS project
                  FROM hes_gold.dim_meter
-                 WHERE category = 'dt_meter' AND dtr_code = (SELECT MAX(dtr_code) FROM hes_gold.dim_meter WHERE meter_no = 'AL1602143')
+                 WHERE category = 'dt_meter' AND dtr_code = (SELECT MAX(dtr_code) FROM (SELECT dtr_code FROM hes_gold.dim_meter WHERE meter_no = 'AL1602143' UNION ALL SELECT dtr_code FROM hes_gold.dim_meter_replaced WHERE meter_no = 'AL1602143') m)
                  GROUP BY dtr_code)
       SELECT d.dtr_code, d.dtr_name, d.dt_meter_no, d.feeder_code, d.project, COUNT(c.meter_no) AS consumer_meters,
              COUNT_IF(c.category = 'consumer_1_phase') AS one_phase, COUNT_IF(c.category = 'consumer_3_phase') AS three_phase,
@@ -6073,12 +6073,12 @@ examples:
       GROUP BY d.dtr_code, d.dtr_name, d.dt_meter_no, d.feeder_code, d.project
 
   - q: ["Which consumers on DT meter AL1602143 violated their sanctioned load?", "consumers of this DT with load violation", "load violators under DT X"]
-    note: "Violators on a DT: load_violation by the DT's dtr_code (from dim_meter for a DT meter serial) -- never meter_no = the DT serial (DT meters are not assessed). Every load_violation row is a violator (MD above sanctioned load)."
+    note: "Violators on a DT: load_violation by the DT's dtr_code (from dim_meter UNION ALL dim_meter_replaced for a DT meter serial: a replaced DT meter keeps its dtr_code) -- never meter_no = the DT serial (DT meters are not assessed). Every load_violation row is a violator (MD above sanctioned load)."
     sql: |
       SELECT data_date AS data_month, meter_no, category, sanctioned_load_kw, md_kw, excess_kw, excess_pct
       FROM hes_gold.load_violation
       WHERE data_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
-        AND dtr_code = (SELECT MAX(dtr_code) FROM hes_gold.dim_meter WHERE meter_no = 'AL1602143')
+        AND dtr_code = (SELECT MAX(dtr_code) FROM (SELECT dtr_code FROM hes_gold.dim_meter WHERE meter_no = 'AL1602143' UNION ALL SELECT dtr_code FROM hes_gold.dim_meter_replaced WHERE meter_no = 'AL1602143') m)
       ORDER BY excess_kw DESC
       LIMIT 200
 
@@ -6460,3 +6460,16 @@ examples:
       FROM hes_gold.dt_loading_daily
       WHERE month_date = (SELECT MAX(month_date) FROM (SELECT month_date FROM hes_gold.dt_load_profile WHERE month_date >= DATE '2026-06-01' GROUP BY month_date HAVING COUNT(DISTINCT data_date) >= 10) c)
       GROUP BY data_date ORDER BY data_date
+
+  - q: ["SAT pending count project-wise", "SAT pending meters project-wise", "SAT pending project-wise", "pending SAT by project"]
+    note: "Project-wise list of the whole and its approved split (3 Dec, P3-2): installed_not_sat (MI-vs-SAT snapshot, sat_stage IS NULL) = eligible_pending_sat (the Non-SAT Ageing card) + not_yet_due, sorted by the whole. 3 Dec: Total 594,194 = 263,249 + 330,945 (= the overall figure); Agra 207,207, Kashi 202,851, Triveni 184,136. 'Worst' / rate wordings are the ranking example above."
+    sql: |
+      SELECT CASE WHEN GROUPING(u.project) = 1 THEN 'Total' ELSE UPPER(u.project) END AS project,
+             SUM(u.not_sat) AS installed_not_sat, SUM(u.pending) AS eligible_pending_sat,
+             SUM(u.not_sat) - SUM(u.pending) AS not_yet_due
+      FROM (SELECT LOWER(project) AS project, CASE WHEN sat_stage IS NULL THEN meter_count ELSE 0 END AS not_sat, 0 AS pending
+            FROM public.gold_mi_sat_invoice_snapshot
+            UNION ALL
+            SELECT LOWER(project), 0, meter_count FROM public.gold_non_sat_ageing_snapshot) u
+      GROUP BY ROLLUP (u.project)
+      ORDER BY GROUPING(u.project) DESC, installed_not_sat DESC

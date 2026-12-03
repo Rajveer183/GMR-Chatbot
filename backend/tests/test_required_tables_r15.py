@@ -1,9 +1,31 @@
 """R15: tables the entity check will demand are in the planner's first schema (entity_check.required_tables)."""
+import os
+import shutil
+
+import pytest
+
 from gmr_agents.checks import entity_check as E
 from gmr_agents.agents.sql_writer import planner as PL
 from gmr_agents.catalog.catalog import get_catalog
+from gmr_agents.retrieval import knowledge_store
 
 SPLIT = list(E.SAT_SPLIT_TABLES)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _private_knowledge_store(tmp_path_factory):
+    """_plan_prompt retrieves past questions. Under tests LOG_DIR is outputs/logs/test, so the 'questions'
+    index is rebuilt from the test log (fewer rows) and retrieval saved it over the SHARED
+    outputs/knowledge.json (2,060 -> 1,894 rows). Point the store at a private copy for this module:
+    same stored vectors to start from, every write lands in the temp copy."""
+    real = knowledge_store.PATH
+    private = str(tmp_path_factory.mktemp("knowledge") / os.path.basename(real))
+    if os.path.exists(real):
+        shutil.copyfile(real, private)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(knowledge_store, "PATH", private)
+        yield
+    knowledge_store._CACHE.pop(private, None)
 
 
 def test_plain_pending_sat_needs_both_tables():

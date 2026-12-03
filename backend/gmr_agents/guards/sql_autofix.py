@@ -32,7 +32,7 @@ import re
 
 from gmr_agents.checks.entity_check import (TECHNICAL_DEFAULT_MONTH, _PF_CARD_WORDS_RE, _PF_THRESHOLD_RE,
                                             _TECHNICAL_TABLES, group_by_clauses, technical_sql,
-                                            unmapped_ranking_column)
+                                            pending_sat_count_question, unmapped_ranking_column)
 
 _RANKING_RE = re.compile(r"\b(?:which|top|most|highest|lowest|worst|best)\b", re.I)
 _PLACE_COLUMNS = ("sub_division", "division", "circle", "zone")
@@ -423,6 +423,68 @@ def unmapped_place_ranking(question: str, sql: str) -> str:
     return f"{sql[:g.start()].rstrip()} WHERE {pred} {sql[g.start():]}"
 
 
+# --------------------------------------------------------------------------- SAT whole/parts sorted by the asked metric
+
+# Output columns of the approved composition installed_not_sat = eligible_pending_sat + not_yet_due, as the
+# planner names them (logs 25 Nov - 3 Dec).
+_SAT_WHOLE = "installed_not_sat"
+_SAT_ELIGIBLE = ("eligible_pending_sat", "eligible_pending")
+_SAT_NOT_DUE = ("not_yet_due", "not_yet_due_pending", "not_yet_due_sat")
+_NOT_YET_DUE_Q_RE = re.compile(r"\bnot[- ]yet[- ]due\b|\bnot\s+due\s+yet\b", re.I)
+_ELIGIBLE_Q_RE = re.compile(r"\beligible\b", re.I)
+_ORDER_KEY_RE = re.compile(r"^\s*(?:\w+\.)?(\w+)(\s+(?:asc|desc))?(\s+nulls\s+(?:first|last))?\s*$")
+
+
+def sat_sort_by_asked_metric(question: str, sql: str) -> str:
+    """P2-3, 3 Dec: a place-wise pending-SAT answer leads with the metric asked for but was sorted by another one.
+    'What is the SAT pending count by zone?' (unqualified = the whole, installed_not_sat) came back
+    ORDER BY ... eligible_pending_sat DESC on 4 of 8 grouped answers 25 Nov - 3 Dec (ed9e6ed4, b01b5bfd, 978950fe,
+    d36c9b0c), so the list ran in the part's order under the whole's headline. Asked metric: 'not yet due' ->
+    not_yet_due, 'eligible' -> eligible_pending_sat, otherwise the whole. Only the top-level ORDER BY key that is
+    another SAT composition column is swapped, and only when the asked column is an output alias of that SELECT;
+    place-name / GROUPING / rate keys and every filter and count stay as written."""
+    if not sql or not pending_sat_count_question(question or ""):
+        return sql
+    masked = _mask(sql)
+    depth = _depths(masked)
+    if _NOT_YET_DUE_Q_RE.search(question):
+        wanted, others = _SAT_NOT_DUE, (_SAT_WHOLE, *_SAT_ELIGIBLE)
+    elif _ELIGIBLE_Q_RE.search(question):
+        wanted, others = _SAT_ELIGIBLE, (_SAT_WHOLE, *_SAT_NOT_DUE)
+    else:
+        wanted, others = (_SAT_WHOLE,), (*_SAT_ELIGIBLE, *_SAT_NOT_DUE)
+    order = [m for m in re.finditer(r"\border\s+by\b", masked) if depth[m.start()] == 0]
+    if len(order) != 1:
+        return sql
+    start = order[0].end()
+    end = next((m.start() for m in re.finditer(r"\b(?:limit|offset|fetch)\b|;", masked)
+                if m.start() > start and depth[m.start()] == 0), len(masked))
+    head = masked[:order[0].start()]
+    target = next((c for c in wanted if any(depth[m.start()] == 0 for m in re.finditer(rf"\bas\s+{c}\b", head))), None)
+    if not target:
+        return sql
+    keys, pos = [], start
+    for i in range(start, end + 1):
+        if i == end or (masked[i] == "," and depth[i] == 0):
+            keys.append((pos, i))
+            pos = i + 1
+    edits = []
+    for lo, hi in keys:
+        m = _ORDER_KEY_RE.match(masked[lo:hi])
+        if m and m.group(1) in others:
+            if any(_ORDER_KEY_RE.match(masked[a:b]) and _ORDER_KEY_RE.match(masked[a:b]).group(1) == target
+                   for a, b in keys):
+                return sql  # the asked metric is already a sort key: the order was chosen on purpose
+            span = sql[lo:hi]
+            lead = span[:len(span) - len(span.lstrip())]
+            trail = span[len(span.rstrip()):]
+            edits.append((lo, hi, lead + target + (m.group(2) or "").upper() + (m.group(3) or "").upper() + trail))
+    if len(edits) != 1:
+        return sql
+    lo, hi, text = edits[0]
+    return sql[:lo] + text + sql[hi:]
+
+
 def fix(question: str, sql: str, catalog=None) -> str:
     """The SQL with every mechanical fix applied (unchanged when none applies). Never raises."""
     if not sql:
@@ -430,7 +492,8 @@ def fix(question: str, sql: str, catalog=None) -> str:
     for step in (lambda s: blank_area_ranking(question or "", s), lambda s: union_missing_columns(s, catalog),
                  lambda s: lpf_ageing(question or "", s), rollup_unmapped_total, not_sat_unfiltered,
                  default_month_one_value, lambda s: technical_latest_month(s, catalog),
-                 lambda s: unmapped_place_ranking(question or "", s)):
+                 lambda s: unmapped_place_ranking(question or "", s),
+                 lambda s: sat_sort_by_asked_metric(question or "", s)):
         try:
             sql = step(sql)
         except Exception:

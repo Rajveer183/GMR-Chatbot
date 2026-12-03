@@ -156,6 +156,10 @@ def pending_sat_count_question(question: str) -> bool:
 # A meter serial in the question (letters then digits, e.g. AL1228741): the question side of the one-meter master
 # rule in check() ('dim_meter UNION ALL dim_meter_replaced').
 _MASTER_SERIAL_RE = re.compile(r"\b(?=[A-Za-z]{1,4}\d)[A-Za-z]{1,4}\d{6,10}\b")
+# The serial only feeds a code lookup: (SELECT MAX(dtr_code) FROM hes_gold.dim_meter WHERE meter_no = '...').
+_SERIAL_CODE_LOOKUP_RE = re.compile(
+    r"\(\s*select\s+(?:max\s*\(\s*)?(dtr_code|feeder_code)\s*\)?\s+from\s+hes_gold\.dim_meter\s+(?:\w+\s+)?where\s+"
+    r"(?:\w+\.)?meter_no\s*=\s*'[a-z]{1,4}\d{6,10}'\s*\)")
 
 
 def required_tables(question: str, tables=()) -> list[str]:
@@ -704,8 +708,19 @@ def _meter_reading_problems(question: str, sql_texts: list[str]) -> list[str]:
         # Live 10 Nov: replaced meter AL1228741 'not found' -- swapped-out meters live only in dim_meter_replaced.
         if re.search(r"\bhes_gold\.dim_meter\b", low) and _MASTER_SERIAL_RE.search(question) \
                 and "dim_meter_replaced" not in low and not _SILVER_READINGS.search(low):
-            problems.append("one meter's master row: dim_meter UNION ALL dim_meter_replaced (a replaced meter is only in "
-                            "hes_gold.dim_meter_replaced) -- say which one it was found in")
+            # P1-4, 3 Dec: 'consumers on DT meter AL1602143' only turns the serial into its dtr_code / feeder_code.
+            # Not a false positive: 6,899 replaced DT serials of this shape (3,662 with consumers) keep their dtr_code
+            # in dim_meter_replaced, so a dim_meter-only lookup answers 'no consumers'. Same rule, a message that
+            # names the fix for that shape.
+            code = _SERIAL_CODE_LOOKUP_RE.search(low)
+            if code:
+                problems.append(f"the serial's {code.group(1)}: resolve it from dim_meter UNION ALL dim_meter_replaced "
+                                f"(SELECT MAX({code.group(1)}) FROM (SELECT {code.group(1)} FROM hes_gold.dim_meter WHERE "
+                                f"meter_no = ... UNION ALL SELECT {code.group(1)} FROM hes_gold.dim_meter_replaced WHERE "
+                                "meter_no = ...) m) -- a replaced meter keeps its code only there")
+            else:
+                problems.append("one meter's master row: dim_meter UNION ALL dim_meter_replaced (a replaced meter is only "
+                                "in hes_gold.dim_meter_replaced) -- say which one it was found in")
         # Live 16 Nov: 'which feeder is consumer AL1157049 on' filtered consumer_id = 'AL1157049' -> 0 rows, "not
         # present". consumer_id holds digits only; a letters+digits value is a meter serial whatever word precedes it.
         serial = re.search(r"\bconsumer_id\b[^;\n]{0,90}?'\s*([a-z]{1,4}\d{6,10})\s*'", low)
