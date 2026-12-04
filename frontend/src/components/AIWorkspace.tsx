@@ -67,27 +67,6 @@ function newRequestId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// The session that was open when the page was last used, so a reload lands
-// back in the same chat. localStorage can throw (private mode, blocked site
-// data) -- that just means falling back to the most recent session.
-const ACTIVE_SESSION_KEY = "gmr-chat.activeSessionId";
-
-function readStoredSessionId(): string | null {
-  try {
-    return window.localStorage.getItem(ACTIVE_SESSION_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function storeSessionId(sessionId: string | null) {
-  try {
-    if (sessionId) window.localStorage.setItem(ACTIVE_SESSION_KEY, sessionId);
-    else window.localStorage.removeItem(ACTIVE_SESSION_KEY);
-  } catch {
-    // Non-fatal -- the session just won't be restored after a reload.
-  }
-}
 
 // Temporary chats not yet confirmed deleted on the server. Kept so a refresh or a closed tab
 // that lost its DELETE still clears them on the next load (and they never show in the list).
@@ -555,22 +534,9 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
         loadFolders();
         // Temporary chats left by a refresh or closed tab: delete them now (they stay hidden meanwhile).
         await Promise.all(readPendingTemp().map((id) => discardTemporary(id)));
-        const list = await loadSessions();
-        if (list.length === 0) {
-          await createNewSession();
-          return;
-        }
-        const storedId = readStoredSessionId();
-        const restored = storedId ? list.find((s) => s.session_id === storedId) : undefined;
-        if (restored) {
-          try {
-            await openSession(restored.session_id);
-            return;
-          } catch (err) {
-            console.warn("[ui] stored session could not be opened, falling back to latest:", err);
-          }
-        }
-        await openSession(list[0].session_id);
+        // A page load always starts on the welcome page (a new, unsaved chat); earlier chats stay in the sidebar.
+        await loadSessions();
+        await createNewSession();
       } catch (err: any) {
         setError(err.message || "Failed to load sessions");
       }
@@ -597,9 +563,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
   }, []);
 
   useEffect(() => {
-    // A temporary chat is never reopened after a reload, so it is not remembered.
     const temp = !!activeSession?.session_id && activeSession.session_id === tempSessionRef.current;
-    if (activeSession?.session_id && !temp) storeSessionId(activeSession.session_id);
     if (!temp) recordOpened(activeSession?.session_id ?? null);  // feeds the search dialog's "Last opened"
     setShownLanguage({});  // another chat: every answer as written
   }, [activeSession?.session_id]);
