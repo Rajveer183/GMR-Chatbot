@@ -184,6 +184,7 @@ def _build_response(question: str, state: dict) -> dict:
             "trace_id": state.get("trace_id"),
             "resolved_question": state.get("resolved_question"),
             "followup": state.get("followup"),  # "regex" | "llm" | None
+            "followup_type": state.get("followup_type"),  # resolvers/conversation_state.py (code, 4 Dec)
             "understood": state.get("understood") or {},
             "trace": state.get("trace") or [],
             "reasoning": plan.get("reasoning"),
@@ -230,6 +231,9 @@ def _turn_context(state: dict, response: dict) -> dict:
         ranks = _rank_values(state.get("result"))
         if ranks:
             ctx["ranks"] = ranks
+            # Every row of the query is in `ranks` (not cut by LIMIT, none filtered out by HAVING): only then can
+            # 'which one is highest?' be answered from it (presentation/result_memory.py).
+            ctx["complete"] = _complete_result(plan.get("sql") or "", ranks)
     return {k: v for k, v in ctx.items() if v}
 
 
@@ -252,6 +256,29 @@ def _rank_values(result) -> dict | None:
         return None
     return {"label": labels[0], "values": {c: {str(r[labels[0]]).strip(): float(r[c]) for _, r in rows.iterrows()
                                                if pd.notna(r[c])} for c in nums}}
+
+
+def _result_memory(question: str, prior_turns: list[dict]) -> dict | None:
+    """presentation/result_memory.answer, never raising: on any failure the pipeline answers as before."""
+    if not prior_turns:
+        return None
+    from gmr_agents.execution import hierarchy
+    from gmr_agents.presentation import result_memory
+    try:
+        return result_memory.answer(question, prior_turns, hierarchy.place_names())
+    except Exception:  # noqa: BLE001
+        log.exception("result memory failed -- answered by the pipeline")
+        return None
+
+
+def _complete_result(sql: str, ranks: dict) -> bool:
+    """The ranked rows are all the rows the measure has: no HAVING, and a LIMIT (if any) larger than the rows
+    returned. Extra queries are not involved: `ranks` comes from the main result only."""
+    if not sql or re.search(r"\bhaving\b|\b(?:rn|rnk|rank\w*|row_num\w*|dense_rank)\s*<=?\s*\d", sql, re.I):
+        return False  # HAVING, or a top-N cut by a window rank in a subquery
+    n = max((len(v) for v in (ranks.get("values") or {}).values()), default=0)
+    lim = re.search(r"\blimit\s+(\d+)\s*;?\s*$", sql.strip(), re.I)
+    return not lim or n < int(lim.group(1))
 
 
 def _tied_top(sql: str, result) -> dict | None:
@@ -731,6 +758,16 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
                 if restyled is not None:
                     restyle_context = dict(last.get("context") or {})
                     restyle_kind = "reshape"
+        elif config.RESULT_MEMORY and (mem := _result_memory(question, prior_turns)) is not None:
+            # 'Which one is highest?' / 'sabse zyada kis zone mein?': read from the figures of the answer just
+            # shown (presentation/result_memory.py) -- no LLM call, no query; anything it cannot answer from
+            # them (new measure / place / period / breakdown, cut-off result) goes to the pipeline as before.
+            restyled = _build_response(question, {
+                "summary": mem["summary"], "tables": mem["tables"], "kpis": mem["kpis"], "agent": mem["context"].get("domain"),
+                "trace_id": trace_id, "resolved_question": mem["resolved_question"],
+                "followup_type": mem["followup_type"], "routing": {"topics": mem["context"].get("topics") or []}})
+            log.info("[%s] result memory: %s by %s", trace_id, mem["picked"], mem["column"])
+            restyle_context, restyle_kind = mem["context"], "result_memory"
     cached = None if blocked or previous or restyled or recapped else answer_cache.get(question, prior_turns)
     reported = None
     if blocked:
@@ -769,14 +806,20 @@ def answer_question(question: str, session_id: str | None, *, store: SessionStor
             response = _build_response(question, {**recapped, "agent": "memory", "trace_id": trace_id, "total_ms": ms})
             response["debug"]["recap"] = True
             context, kind = {"domain": "memory"}, "recap"
-        state = {}
+        state = {"resolved_question": (response.get("debug") or {}).get("resolved_question")} \
+            if kind == "result_memory" else {}
         target, detected = language.resolve(asked, run_pref, None, prior_turns)
+        # result memory: the code-written English answer is translated for a Hindi / Hinglish asker (one call)
+        calls = int(kind == "reshape" or (kind == "result_memory" and target != "en"))
         append_jsonl("questions", {
             "at": datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%dT%H:%M:%S"),
             "trace_id": trace_id, "session_id": session_id, "question": question, "kind": kind,
+            "resolved_question": state.get("resolved_question"),
+            "followup_type": (response.get("debug") or {}).get("followup_type"),
+            "domain": context.get("domain") if kind == "result_memory" else None,
             "refused": False, "summary": log_text(response.get("summary")), "total_ms": ms,
-            "llm_calls": int(kind == "reshape"),
-            "tokens": 0, "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": int(kind == "reshape"), "input_tokens": 0,
+            "llm_calls": calls,
+            "tokens": 0, "execution": {"latency_ms": ms, "ttft_ms": ms, "llm_calls": calls, "input_tokens": 0,
                                        "output_tokens": 0, "db_queries": 0, "estimated_cost_usd": 0.0,
                                        "termination": kind.upper()}})
     elif previous is not None:

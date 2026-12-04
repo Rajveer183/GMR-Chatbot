@@ -982,6 +982,10 @@ needed need needs reach reached target targets goal left remaining achieve achie
 # last month?' after SAT by zone went to MDM supply reliability. Log replay: 3 of 1,271 follow-ups re-triage.
 
 
+_HINGLISH_FILLER = set("""hai hain ho tha thi the kitne kitna kitni wale wali vale vali bhi se ka ki ke ko ye yeh wo woh vo
+ab abhi hua hue huye raha rahe rahi chahiye zara""".split())
+
+
 def _content_words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z%]+", str(text).lower()) if w not in _FRAME_WORDS and len(w) > 1}
 
@@ -994,7 +998,15 @@ def fix_measure(state: dict, triage: dict, prior_turns: list[dict] | None) -> bo
     if triage["kind"] != "data" or not prior_turns or _METER_SERIAL_RE.search(state["question"]):
         return False
     places = set(hierarchy.place_names()) | {"agra", "kashi", "triveni", "varanasi"}
-    own = {w for w in _content_words(state["question"]) if w not in places}
+    asked = state["question"]
+    if config.FOLLOWUP_STATE:
+        # Hinglish / Hindi filler is not a measure. 4 Dec: 'Sabse zyada kis zone mein hai?' after Agra zone-wise
+        # installs counted 'sabse zyada kis hai' as its own measure, nothing was carried, and it was answered as
+        # load violations. Cue words are turned into English ones (resolvers/conversation_state.normalize).
+        from gmr_agents.resolvers import conversation_state
+        asked = conversation_state.normalize(asked)
+    filler = _HINGLISH_FILLER if config.FOLLOWUP_STATE else set()
+    own = {w for w in _content_words(asked) if w not in places and w not in filler}
     if own:
         return False  # the message names its own measure
     latest = latest_data_turn(prior_turns)
@@ -1357,6 +1369,28 @@ def keep_pronoun_subject(state: dict, triage: dict, prior_turns: list[dict] | No
 _DRILL_ORDER = ("project", "zone", "circle", "division", "sub_division")
 
 
+def carry_singled_out(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
+    """'Break it down by zone' right after a result-memory answer ('TRIVENI has the highest ...',
+    presentation/result_memory.py) = Triveni's breakdown: the row that answer singled out is carried by code when the
+    message refers back and names no place of its own. Live 4 Dec the resolver dropped it once in three chains."""
+    if not config.FOLLOWUP_STATE or triage["kind"] != "data" or not prior_turns:
+        return False
+    ctx = prior_turns[-1].get("context") or {}
+    pick = str(ctx.get("singled_out") or "")
+    if not pick or re.search(rf"\b{re.escape(pick)}\b", triage["question"], re.I):
+        return False
+    from gmr_agents.resolvers import conversation_state
+    msg = conversation_state.normalize(state["question"])
+    if not conversation_state._REFERENCE_RE.search(msg) or place_scope.found(msg, hierarchy.place_names()):
+        return False
+    level = str((ctx.get("ranks") or {}).get("label") or ctx.get("key_column") or "one").replace("_", " ")
+    name = pick.title() if pick.isupper() else pick
+    triage["question"] = re.sub(r"[\s?.]*$", "", triage["question"]) + \
+        f" (for {name}, the {level} the previous answer singled out)?"
+    _step(state, "singled_out", time.perf_counter(), carried=pick)
+    return True
+
+
 def _detail_drilldown(latest: dict) -> str:
     """'in detail' with no level named = one place level below the latest answer's grouping, plus the other
     splits. 18 Nov: 'in detail, as much detail as you can provide' after a project-wise answer re-ran the same
@@ -1392,6 +1426,7 @@ def fix_question(state: dict, triage: dict, prior_turns: list[dict] | None) -> b
     changed = keep_same_set(state, triage, prior_turns) or changed
     changed = carry_change_periods(state, triage, prior_turns) or changed
     changed = keep_pronoun_subject(state, triage, prior_turns) or changed
+    changed = carry_singled_out(state, triage, prior_turns) or changed
     if triage["kind"] == "data" and festivals.resolve(state["question"]):
         # 'since Diwali': the festival's date pinned by code (resolvers/festivals.py) -- the resolved question
         # often keeps the name only, or the model's guess of the wrong year.

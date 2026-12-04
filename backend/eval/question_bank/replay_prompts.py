@@ -34,6 +34,9 @@ from sqlglot import exp  # noqa: E402
 from shared import llm_gateway  # noqa: E402
 
 QUESTIONS_LOG = os.path.join(BACKEND, "outputs", "logs", "questions.jsonl")
+# Kinds that went through run_agent; any other logged turn (reshape, recap, result memory, report, ...) is answered
+# in main.py without the pipeline, so as an earlier turn of a chat it is rebuilt from its log record, not replayed.
+_PIPELINE_KINDS = {"data", "explain", "chitchat", "out_of_scope"}
 _TEXT_HINTS = ("name", "project", "zone", "circle", "division", "discom", "month", "date", "day", "week", "type",
                "category", "status", "stage", "bucket", "label", "period", "feeder", "warehouse", "sku", "oem",
                "meter", "verdict", "reason", "id", "serial", "year", "level", "group", "region", "substation")
@@ -43,20 +46,60 @@ def sha(text: Any) -> str:
     return hashlib.sha256(str(text).encode("utf-8")).hexdigest()[:16]
 
 
-def load_cases(limit: int) -> list[dict]:
-    rows, seen = [], set()
-    with open(QUESTIONS_LOG, encoding="utf-8") as fh:
+def read_log(path: str) -> list[dict]:
+    rows = []
+    with open(path, encoding="utf-8") as fh:
         for line in fh:
             try:
-                r = json.loads(line)
+                rows.append(json.loads(line))
             except ValueError:
                 continue
-            q = r.get("question")
-            if not q or q in seen or r.get("error") or not r.get("kind"):
-                continue
-            seen.add(q)
-            rows.append(r)
+    return rows
+
+
+def load_cases(limit: int, records: list[dict] | None = None) -> list[dict]:
+    rows, seen = [], set()
+    for r in records if records is not None else read_log(QUESTIONS_LOG):
+        q = r.get("question")
+        if not q or q in seen or r.get("error") or not r.get("kind"):
+            continue
+        seen.add(q)
+        rows.append(r)
     return rows[-limit:]
+
+
+def chains(cases: list[dict], records: list[dict]) -> list[tuple[str | None, list[tuple[dict, bool]]]]:
+    """The replay order, one chat at a time (a new chat = new history: nothing crosses chats).
+
+    Each chat holding a selected case replays its logged turns in order up to its last selected case, so a
+    follow-up sees the same earlier turns it saw live; only selected cases are recorded (flag True). A case with
+    no session_id replays alone, with no history. Chats are ordered by their first selected case."""
+    wanted = {id(c) for c in cases}
+    by_session: dict[str, list[dict]] = {}
+    for r in records:
+        if r.get("session_id") and r.get("question"):
+            by_session.setdefault(r["session_id"], []).append(r)
+    out, done = [], set()
+    for c in cases:
+        sid = c.get("session_id")
+        if not sid:
+            out.append((None, [(c, True)]))
+            continue
+        if sid in done:
+            continue
+        done.add(sid)
+        seq = by_session.get(sid) or [c]
+        last = max(i for i, r in enumerate(seq) if id(r) in wanted)
+        out.append((sid, [(r, id(r) in wanted) for r in seq[:last + 1]]))
+    return out
+
+
+def logged_turn(r: dict) -> dict:
+    """An earlier turn answered outside the pipeline, as SessionStore.recent_turns would return it."""
+    ctx = {"domain": r.get("domain"), "topics": r.get("topics") or [], "sql": (r.get("sql") or "")[:2000] or None}
+    return {"question": r.get("resolved_question") or r["question"],
+            "resolved_question": r.get("resolved_question") or r["question"], "summary": r.get("summary") or "",
+            "context": {k: v for k, v in ctx.items() if v}}
 
 
 def canned_triage(case: dict) -> dict:
@@ -174,22 +217,44 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--limit", type=int, default=400)
     ap.add_argument("--compare")
+    ap.add_argument("--log", default=QUESTIONS_LOG,
+                    help="questions log to replay (a snapshot keeps the before / after runs on the same questions)")
     args = ap.parse_args()
 
     rec = Recorder()
     install_stubs(rec)
+    from shared import config
     from gmr_agents.llm_pipeline import run_agent
+    from gmr_agents.main import _build_response, _turn_context
 
-    cases = load_cases(args.limit)
+    records = read_log(args.log)
+    cases = load_cases(args.limit, records)
+    i = 0
     with open(args.out, "w", encoding="utf-8") as fh:
-        for i, case in enumerate(cases):
-            rec.case, rec.calls = case, []
-            state = run_agent(case["question"], trace_id=f"replay{i:04d}", session_id=f"replay-{i:04d}")
-            out = outcome(state)
-            fh.write(json.dumps({"i": i, "question": case["question"], "calls": rec.calls,
-                                 "outcome": sha(json.dumps(out, sort_keys=True, default=str)),
-                                 "steps": out["steps"]}, ensure_ascii=False) + "\n")
-    print(f"replayed {len(cases)} questions -> {args.out}")
+        for n, (sid, turns) in enumerate(chains(cases, records)):
+            history: list[dict] = []  # this chat only: SessionStore.recent_turns / recent_questions equivalents
+            for case, recorded in turns:
+                prior_turns = history[-config.MEMORY_TURNS:]
+                if not recorded and case.get("kind") not in _PIPELINE_KINDS:
+                    history.append(logged_turn(case))
+                    continue
+                rec.case, rec.calls = case, []
+                state = run_agent(case["question"], prior_questions=[t["question"] for t in history[-6:]] or None,
+                                  prior_turns=prior_turns, trace_id=f"replay{n:04d}-{len(history):02d}",
+                                  session_id=f"replay-{n:04d}")
+                resolved = state.get("resolved_question") or case["question"]
+                history.append({"question": resolved, "resolved_question": resolved,
+                                "summary": state.get("summary", ""),
+                                "context": _turn_context(state, _build_response(case["question"], state))})
+                if not recorded:
+                    continue
+                out = outcome(state)
+                fh.write(json.dumps({"i": i, "question": case["question"], "calls": rec.calls,
+                                     "outcome": sha(json.dumps(out, sort_keys=True, default=str)),
+                                     "steps": out["steps"], "history": len(prior_turns)},
+                                    ensure_ascii=False) + "\n")
+                i += 1
+    print(f"replayed {i} questions -> {args.out}")
     if args.compare:
         compare(args.compare, args.out)
 
@@ -197,16 +262,23 @@ def main() -> None:
 def compare(before_path: str, after_path: str) -> None:
     load = lambda p: [json.loads(line) for line in open(p, encoding="utf-8")]
     before, after = load(before_path), load(after_path)
+    # Matched by question (cases are unique by question), not by position: a question logged between the two
+    # runs shifts the last-N window and used to make every position differ.
+    after_by_q = {a["question"]: a for a in after}
     diffs = 0
-    for b, a in zip(before, after):
-        if b != a:
+    for b in before:
+        a = after_by_q.get(b["question"])
+        if a is None:
+            continue
+        what = [k for k in ("calls", "outcome", "steps", "history") if b.get(k) != a.get(k)]
+        if what:
             diffs += 1
             if diffs <= 10:
-                what = [k for k in ("calls", "outcome", "steps") if b.get(k) != a.get(k)]
                 print(f"DIFF #{b['i']} {b['question'][:70]!r}: {what}")
-    if len(before) != len(after):
+    missing = len({b["question"] for b in before} ^ set(after_by_q))
+    if missing:
         diffs += 1
-        print(f"DIFF count {len(before)} vs {len(after)}")
+        print(f"DIFF {missing} question(s) in only one run (replay both on the same --log snapshot)")
     calls = sum(len(r["calls"]) for r in before)
     print(f"{len(before)} questions, {calls} LLM calls compared: {'IDENTICAL' if not diffs else f'{diffs} differ'}")
     sys.exit(1 if diffs else 0)

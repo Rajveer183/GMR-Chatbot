@@ -8,6 +8,7 @@ their own modules).
 from __future__ import annotations
 from typing import Any
 from langchain_core.runnables import RunnableConfig
+from shared import config as settings
 from gmr_agents.resolvers import language
 from gmr_agents.supervisor import context
 from gmr_agents.supervisor.state import AgentState
@@ -40,6 +41,13 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         return _glossary_answer(state, ps, prior, entry)
     if (reply := AMB.match(state["question"], prior)) is not None:
         return _clarify_answer(state, ps, prior, reply)
+    label = _followup_label(state["question"], prior)
+    if label:
+        ps["followup_type"], ps["followup_cues"] = label["type"], label["cues"]
+    if label and label["type"] == "CLARIFICATION" and settings.FOLLOWUP_CLARIFY:
+        # 'Break it down by circle' / 'isme pending kitne hain' with no earlier data turn in this chat (a new chat,
+        # or a session that expired): nothing to resolve 'it' against -- asked back by code, no triage, no SQL.
+        return _clarify_answer(state, ps, prior, _NO_CONTEXT_REPLY, outcome="follow-up with no earlier answer")
     triage = RT._route(ps, prior)
     if triage is None:
         triage = RT._triage(ps, prior)
@@ -59,6 +67,9 @@ def understand_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]
         ps["resolved_question"] = triage["question"]
     if triage["followup"]:
         ps["followup"] = "llm"
+    if label:
+        # Read by the planner (how to adapt the previous SQL) and the dropped-filter check -- follow-ups only.
+        triage["followup_type"] = label["type"]
     route = triage["kind"] if triage["kind"] in ("explain", "chitchat", "out_of_scope") else "data"
     return {"route": route, "triage": triage,
             "attempt": 0, "status": "running", "step_count": _tick(state)}
@@ -84,7 +95,27 @@ def _glossary_answer(state: AgentState, ps: dict, prior: list[dict], entry: dict
     return {"route": "answered", "triage": triage, "attempt": 0, "status": "answered", "step_count": _tick(state)}
 
 
-def _clarify_answer(state: AgentState, ps: dict, prior: list[dict], reply: str) -> dict[str, Any]:
+_NO_CONTEXT_REPLY = ("This looks like a follow-up, but there is no earlier answer in this chat to continue (it may be a "
+                     "new chat, or an earlier one that has expired). Which figure do you mean -- for example "
+                     "installation progress, eligible meters pending SAT, open O&M complaints, meter stock or feeder "
+                     "loss -- and for which project (Agra, Kashi or Triveni)?")
+
+
+def _followup_label(question: str, prior: list[dict]) -> dict | None:
+    """The follow-up type by code (resolvers/conversation_state.py), kept on the pipeline state for the log and the
+    response debug. No trace step: the label alone changes no answer. None when switched off or on any failure."""
+    if not settings.FOLLOWUP_STATE:
+        return None
+    from gmr_agents.execution import hierarchy
+    from gmr_agents.resolvers import conversation_state
+    try:
+        return conversation_state.classify(question, prior, hierarchy.place_names())  # no wait: names once loaded
+    except Exception:  # noqa: BLE001 -- a hint only; never stops a question
+        return None
+
+
+def _clarify_answer(state: AgentState, ps: dict, prior: list[dict], reply: str,
+                    outcome: str = "asked which meters 'lagging' means") -> dict[str, Any]:
     """Wording with no agreed meaning ('show lagging meters', agents/router/ambiguous.py) asked back by code: no
     triage call, no SQL. Logged as kind 'chitchat' with source 'clarify', like triage.clarify_vague."""
     t0 = time.perf_counter()
@@ -97,7 +128,7 @@ def _clarify_answer(state: AgentState, ps: dict, prior: list[dict], reply: str) 
     ps["triage"] = triage
     ps["routing"] = {"domain": "", "topics": [], "tables": [], "source": "clarify"}
     ps["answer_language"] = "en"  # written in English; main._in_language translates for another target
-    _step(ps, "clarify", t0, outcome="asked which meters 'lagging' means")
+    _step(ps, "clarify", t0, outcome=outcome)
     C._finish(ps, reply, refused=False, source="clarify")
     return {"route": "answered", "triage": triage, "attempt": 0, "status": "answered", "step_count": _tick(state)}
 

@@ -331,6 +331,18 @@ def _repeats_previous_turn(state: AgentState, sql: str) -> str | None:
     return None
 
 
+def _dropped_followup_filters(state: AgentState, triage: dict, sql: str) -> list[str]:
+    """A follow-up's SQL that lost the previous answer's filter / breakdown (checks/followup_filters.py, 4 Dec).
+    Only for follow-ups typed by code; the previous SQL is the latest data turn's."""
+    if not settings.FOLLOWUP_FILTER_CHECK or not triage.get("followup_type"):
+        return []
+    from gmr_agents.checks import followup_filters
+    from gmr_agents.resolvers import conversation_state
+    latest = conversation_state.latest_data_turn(state.get("prior_turns") or [])
+    prev_sql = str(((latest or {}).get("context") or {}).get("sql") or "")
+    return followup_filters.dropped(prev_sql, sql, triage["followup_type"], state.get("question") or "")
+
+
 def _keep_failed_sql(ps: dict, sql: str | None) -> None:
     """The SQL a failed step judged, on that trace entry only (questions.jsonl): the log kept just the final SQL,
     so the cause of a repair could be read only from its error text (30 Nov audit). Not in the log line."""
@@ -401,9 +413,10 @@ def validate_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
                                                 asked=state.get("question"))
         repeat = _repeats_previous_turn(state, ctx.plan["sql"])
         one_side = XD.missing_side(triage, [ctx.plan["sql"], *extra_sql])  # cross-system plan missing a system
-        if repeat or one_side:
+        kept = _dropped_followup_filters(state, triage, ctx.plan["sql"])
+        if repeat or one_side or kept:
             problems = [*(mismatch or {}).get("problems", []), *([repeat] if repeat else []),
-                        *([one_side] if one_side else [])]
+                        *([one_side] if one_side else []), *kept]
             mismatch = {"kind": "entity_mismatch", "problems": problems,
                         "message": "The SQL does not match the question: " + "; ".join(problems)}
         update["entities_checked"] = True

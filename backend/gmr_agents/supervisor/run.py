@@ -111,6 +111,8 @@ def run_agent(question: str, *, prior_questions: list[str] | None = None, prior_
         "at": datetime.now(_IST).strftime("%Y-%m-%dT%H:%M:%S"), "trace_id": tid, "session_id": session_id,
         "question": question, "resolved_question": state.get("resolved_question"), "kind": triage.get("kind"),
         "followup": bool(triage.get("followup")),  # router's final follow-up flag (ops/observability.py)
+        # The follow-up type by code (resolvers/conversation_state.py) and why -- the per-type follow-up metrics.
+        "followup_type": state.get("followup_type"), "followup_cues": state.get("followup_cues"),
         "language": state.get("target_language"),
         "domain": state.get("agent"), "topics": triage.get("topics"), "tables": plan.get("tables"),
         "sql": plan.get("sql"), "extra_sql": plan.get("extra_sql"), "reasoning": plan.get("reasoning"),

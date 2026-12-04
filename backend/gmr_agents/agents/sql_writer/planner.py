@@ -60,6 +60,16 @@ _LEVEL_COL_RE = {"meter": r"meter_serial\w*|meter_no", "dt": r"dtr\w*|dt_code", 
                  "category": r"category", "sub_division": r"sub_division"}
 
 
+_ADAPT = {
+    "ROLL_UP": "the user now wants it ROLLED UP -- keep its measure and every filter (places, period, thresholds) "
+               "but drop the breakdown it grouped by: one overall figure, or the coarser level the question names",
+    "COMPARISON": "the user now wants a COMPARISON -- keep its measure, filters and grouping, and show the period / "
+                  "place the question names next to the previous one, side by side, the same measure for both",
+    "TREND": "the user now wants the TREND -- keep its measure and filters, grouped by month (or the grain the "
+             "question names) over the period the question names",
+}
+
+
 def _new_grouping(question: str, prev_sql: str) -> str:
     """The breakdown the question asks for that the previous SQL does not group by ('' if none)."""
     levels = query_encoder.encode(question).get("breakdown_by") or []
@@ -183,12 +193,17 @@ def _plan_prompt(triage: dict, catalog, previous: dict | None) -> tuple[str, lis
             # 18 Nov: 'meter wise breakdown' / 'in detail' copied the previous project-wise ROLLUP unchanged.
             label = (f"PREVIOUS ANSWER (keep its measure and filters, but a NEW grouping is asked: {regroup} -- "
                      "do not reuse its GROUP BY):")
+        elif config.FOLLOWUP_SQL_HINTS and _ADAPT.get(triage.get("followup_type") or ""):
+            # 4 Dec: the follow-up type by code (resolvers/conversation_state.py) says HOW to adapt: 'show the
+            # total instead' / 'compare with last month' / 'trend' had only the generic 'adapt its SQL'.
+            label = f"PREVIOUS ANSWER ({_ADAPT[triage['followup_type']]}):"
         sections.append(S("previous_turn", 3, [f"{label}\n" + injection.wrap(
                                                f"Q: {previous.get('resolved_question') or previous.get('question')}\n"
                                                # whole SQL: a cut at 1,200 chars broke 5% of logged
                                                # queries (max 2,489 chars, ~620 tokens)
                                                f"SQL: {str(previous['context']['sql']).strip()}", "previous_turn")],
-                          required=bool(triage.get("followup"))))
+                          required=bool(triage.get("followup")
+                                        or label.startswith("PREVIOUS ANSWER (the user now wants"))))
     # Encoder slots read by code from the (resolved) question: exact values, N and direction.
     encoded = query_encoder.encode(triage["question"])
     question_items = [f"QUESTION: {triage['question']}"] + ([query_encoder.prompt_line(encoded)] if encoded else [])

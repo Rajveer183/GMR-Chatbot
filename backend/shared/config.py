@@ -275,6 +275,12 @@ TABLE_HINTS = _int("TABLE_HINTS")                                 # table data c
 MEMORY_TURNS = _int("MEMORY_TURNS")                     # turns recalled per question
 MEMORY_DETAILED_TURNS = _int("MEMORY_DETAILED_TURNS")   # latest turns shown in full (answer, numbers, keys)
 MEMORY_ANSWER_CHARS = _int("MEMORY_ANSWER_CHARS")       # characters of each recalled answer
+# Follow-up intelligence (resolvers/conversation_state.py, 4 Dec): each switch is independent and reversible.
+FOLLOWUP_STATE = _flag("FOLLOWUP_STATE")                 # follow-up type by code: logged + response debug only
+FOLLOWUP_CLARIFY = _flag("FOLLOWUP_CLARIFY")             # 'break it down' with no earlier answer -> ask back (0 LLM)
+RESULT_MEMORY = _flag("RESULT_MEMORY")                   # 'which one is highest?' from the previous result (0 LLM/SQL)
+FOLLOWUP_SQL_HINTS = _flag("FOLLOWUP_SQL_HINTS")         # roll-up / comparison / trend: how to adapt the previous SQL
+FOLLOWUP_FILTER_CHECK = _flag("FOLLOWUP_FILTER_CHECK")   # a follow-up's SQL dropped the previous place / threshold
 
 # --- Answer cache (gmr_agents/answer_cache.py) -------------------------------
 ANSWER_CACHE_ENABLED = _flag("ANSWER_CACHE_ENABLED")

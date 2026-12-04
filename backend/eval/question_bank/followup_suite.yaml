@@ -1,0 +1,74 @@
+# Multi-turn follow-up suite (4 Dec 2026). One chat per chain, run live by run_followup_live.py into a UI folder.
+#
+# Per turn:
+#   q          the message, exactly as a user types it
+#   type       expected follow-up type (resolvers/conversation_state.py): CONTINUE REFINE DRILL_DOWN ROLL_UP
+#              COMPARISON TREND RELATED NEW_TOPIC CLARIFICATION (graded only when the backend reports one)
+#   cats       suite categories (A entity continuation .. O unsupported references)
+#   must       regexes (case-insensitive) that the resolved question + SQL must match -- entity / filter kept
+#   must_not   regexes they must NOT match -- a filter that should have been dropped / not carried
+#   no_sql     true = answered without a new query (result memory or clarification)
+#   clarify    true = the reply must ask back instead of answering
+#   refused    true = out of scope
+# Figures are never written here: correctness of numbers is checked against the dashboard-verified SQL by the
+# existing benchmark; this suite grades what the follow-up was understood as.
+
+chains:
+  - name: "C1 SAT drill/refine/roll-up"
+    turns:
+      - {q: "Show eligible pending SAT meters by project", type: NEW_TOPIC, cats: [G], must: ["sat"]}
+      - {q: "Which one is highest?", type: CONTINUE, cats: [L, B], no_sql: true, must: ["sat"]}
+      - {q: "Break it down by zone", type: DRILL_DOWN, cats: [E, B], must: ["zone", "sat"]}
+      - {q: "Show only the ones pending more than 90 days", type: REFINE, cats: [C], must: ["zone", "90"]}
+      - {q: "Show the total instead", type: ROLL_UP, cats: [E, C], must: ["sat", "90"], must_not: ["group by[^;]*zone"]}
+
+  - name: "C2 installs Hinglish"
+    turns:
+      - {q: "How many meters were installed in Kashi last month?", type: NEW_TOPIC, cats: [G], must: ["kashi", "install"]}
+      - {q: "What about Agra?", type: REFINE, cats: [A, D], must: ["agra", "install"], must_not: ["kashi"]}
+      - {q: "Pichle month se compare karo", type: COMPARISON, cats: [F, K], must: ["agra", "install"]}
+      - {q: "Zone wise batao", type: DRILL_DOWN, cats: [E, K], must: ["agra", "zone"]}
+      - {q: "Sabse zyada kis zone mein hai?", type: CONTINUE, cats: [K, L], no_sql: true, must: ["install"]}
+
+  - name: "C3 feeder loss trend then topic switch"
+    turns:
+      - {q: "Which feeders in Kashi have the highest feeder loss %?", type: NEW_TOPIC, cats: [G], must: ["loss"]}
+      - {q: "Show the trend for the worst one over the last 3 months", type: TREND, cats: [B, F], must: ["loss"]}
+      - {q: "What about outages on that feeder?", type: RELATED, cats: [B, M], must: ["outage"]}
+      - {q: "Tell me about meter installations in Triveni", type: NEW_TOPIC, cats: [H], must: ["triveni", "install"],
+         must_not: ["feeder", "kashi"]}
+
+  - name: "C4 complaints 6 turns"
+    turns:
+      - {q: "How many O&M complaints are open in each project?", type: NEW_TOPIC, cats: [G], must: ["complain|ticket"]}
+      - {q: "Which project has the most?", type: CONTINUE, cats: [L], no_sql: true, must: ["complain|ticket"]}
+      - {q: "Show its open complaints by zone", type: DRILL_DOWN, cats: [B, E], must: ["zone"]}
+      - {q: "Only those older than 30 days", type: REFINE, cats: [C], must: ["zone", "30"]}
+      - {q: "Compare with last month", type: COMPARISON, cats: [F, M], must: ["30|month"]}
+      - {q: "What is the reason?", type: CONTINUE, cats: [G], must: ["complain|ticket"]}
+
+  - name: "C5 mapping MDM"
+    turns:
+      - {q: "What is the mapping accuracy by project?", type: NEW_TOPIC, cats: [G], must: ["mapping|accuracy"]}
+      - {q: "Which one is lowest?", type: CONTINUE, cats: [L], no_sql: true, must: ["mapping|accuracy"]}
+      - {q: "Break it down by division", type: DRILL_DOWN, cats: [E, B], must: ["division"]}
+      - {q: "Isme review wale kitne hain?", type: REFINE, cats: [K, C], must: ["review"]}
+
+  - name: "J expired session - pronoun"
+    turns:
+      - {q: "Break it down by circle", type: CLARIFICATION, cats: [J], clarify: true, no_sql: true}
+
+  - name: "J expired session - Hinglish"
+    turns:
+      - {q: "Isme pending kitne hain?", type: CLARIFICATION, cats: [J, K], clarify: true, no_sql: true}
+
+  - name: "I ambiguous reference"
+    turns:
+      - {q: "Show SAT completion percentage for Kashi", type: NEW_TOPIC, cats: [G], must: ["kashi", "sat"]}
+      - {q: "What about Agra?", type: REFINE, cats: [A], must: ["agra", "sat"], must_not: ["kashi"]}
+      - {q: "Compare both", type: COMPARISON, cats: [B, I], must: ["kashi", "agra"]}
+
+  - name: "O unsupported reference"
+    turns:
+      - {q: "Show installed meters by project", type: NEW_TOPIC, cats: [G], must: ["install"]}
+      - {q: "What about the weather there?", cats: [O], refused: true, no_sql: true}
