@@ -338,8 +338,12 @@ _TOKEN_RE = re.compile(r"[A-Za-z]*\d[A-Za-z\d]*(?:[.,:/-]\d+)*")
 
 
 def protected_tokens(text: str) -> Counter:
-    """Every number / ID in a text (commas dropped: 42,14,678 and 4,214,678 are the same value)."""
-    return Counter(t.replace(",", "").upper().rstrip(".") for t in _TOKEN_RE.findall(ascii_digits(text)))
+    """Every number / ID in a text (commas dropped: 42,14,678 and 4,214,678 are the same value).
+    Hyphen-joined parts count separately: the answer writes age buckets with a non-breaking
+    hyphen ('0‑7', U+2011 -- two tokens) and the translator writes '0-7' (seen live 4 Dec: every
+    summary with an age bucket was rejected, so the whole translation fell back to English)."""
+    return Counter(p.replace(",", "").upper().rstrip(".")
+                   for t in _TOKEN_RE.findall(ascii_digits(text)) for p in t.split("-") if p)
 
 
 def values_preserved(original: str, translated: str) -> bool:

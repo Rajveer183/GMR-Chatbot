@@ -113,6 +113,8 @@ function writePendingTemp(ids: string[]) {
 
 // Sidebar collapsed to an icon rail (the menu button next to the logo); remembered across reloads.
 const SIDEBAR_KEY = "gmr-chat.sidebarCollapsed";
+// Same breakpoint as the drawer rules in globals.css.
+const NARROW_QUERY = "(max-width: 900px)";
 
 function readSidebarCollapsed(): boolean {
   try {
@@ -183,11 +185,39 @@ interface AIWorkspaceProps {
 
 export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
-  const toggleSidebar = () =>
+  // Phones / small tablets: the sidebar is a slide-in drawer over the chat (closed by default),
+  // opened from the header's menu button; the desktop rail/expanded choice is left untouched.
+  const [isNarrow, setIsNarrow] = useState<boolean>(() => window.matchMedia(NARROW_QUERY).matches);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW_QUERY);
+    const onChange = () => {
+      setIsNarrow(mq.matches);
+      setDrawerOpen(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const collapsed = isNarrow ? !drawerOpen : sidebarCollapsed;
+  // Escape closes the drawer.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
+  const toggleSidebar = () => {
+    if (isNarrow) {
+      setDrawerOpen((o) => !o);
+      return;
+    }
     setSidebarCollapsed((c) => {
       storeSidebarCollapsed(!c);
       return !c;
     });
+  };
   const [sidebarWidth, setSidebarWidth] = useState<number>(readSidebarWidth);
   const layoutRef = useRef<HTMLDivElement>(null);
   const setAndStoreSidebarWidth = (w: number) => {
@@ -336,6 +366,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
   );
 
   const openSession = async (sessionId: string, scrollToLatest = true, jumpTo?: string, wrap: Wrap = runNow) => {
+    setDrawerOpen(false);
     if (jumpTo) {
       jumpQueryRef.current = jumpTo;
       scrollIntentRef.current = "search-hit";
@@ -372,6 +403,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
   }, []);
 
   const createNewSession = async (temporary = false, wrap: Wrap = runNow) => {
+    setDrawerOpen(false);
     const created = await apiClient.createSession("New Session", temporary);
     if (!temporary) await loadSessions();
     // One synchronous switch, so the mode transition (wrap) animates a single change.
@@ -1086,10 +1118,10 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
   return (
     <div
       ref={layoutRef}
-      className={`chat-app-layout${sidebarCollapsed ? " sidebar-collapsed" : ""}${isTemporary ? " temp-mode" : ""}`}
+      className={`chat-app-layout${collapsed ? " sidebar-collapsed" : ""}${isNarrow ? " is-narrow" : ""}${isNarrow && drawerOpen ? " drawer-open" : ""}${isTemporary ? " temp-mode" : ""}`}
       lang={langTag(uiLang)}
       style={
-        sidebarCollapsed
+        collapsed || isNarrow
           ? undefined
           : ({
               "--chat-sidebar-width": `${sidebarWidth}px`,
@@ -1097,8 +1129,11 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
             } as React.CSSProperties)
       }
     >
+      {isNarrow && drawerOpen ? (
+        <div className="chat-drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
+      ) : null}
       <aside className="chat-sidebar" lang={langTag(sidebarLang)}>
-        {sidebarCollapsed ? null : (
+        {collapsed || isNarrow ? null : (
           <div
             className="chat-sidebar-resizer"
             role="separator"
@@ -1114,7 +1149,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
             onKeyDown={onSidebarResizeKey}
           />
         )}
-        {sidebarCollapsed ? (
+        {collapsed ? (
           <nav className="chat-sidebar-rail" aria-label={st("showSidebar")}>
             <img className="chat-rail-logo-img" src={gmrLogo} alt="GMR" />
             <button
@@ -1177,16 +1212,16 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
             className="chat-sidebar-icon chat-sidebar-toggle"
             type="button"
             onClick={toggleSidebar}
-            aria-expanded={!sidebarCollapsed}
-            aria-label={st(sidebarCollapsed ? "showSidebar" : "hideSidebar")}
-            data-tip-pos="below" data-tip={st(sidebarCollapsed ? "showSidebar" : "hideSidebar")}
+            aria-expanded={!collapsed}
+            aria-label={st(collapsed ? "showSidebar" : "hideSidebar")}
+            data-tip-pos="below" data-tip={st(collapsed ? "showSidebar" : "hideSidebar")}
           >
             <PanelLeft size={18} />
           </button>
         </div>
         )}
 
-        {sidebarCollapsed ? null : (
+        {collapsed ? null : (
           <div className="chat-new-row">
             <button className="chat-new-btn" onClick={() => createNewSession()} type="button">
               <SquarePen size={17} /> {st("newChat")}
@@ -1206,8 +1241,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
           </div>
         )}
 
-        {sidebarCollapsed || isTemporary || !historyShown ? null : historyEl()}
-        {!sidebarCollapsed && (isTemporary || !historyShown) ? <div className="chat-temp-sidebar-fill" aria-hidden="true" /> : null}
+        {collapsed || isTemporary || !historyShown ? null : historyEl()}
+        {!collapsed && (isTemporary || !historyShown) ? <div className="chat-temp-sidebar-fill" aria-hidden="true" /> : null}
 
         <ChatSearchDialog
           open={historySearchOpen}
@@ -1230,7 +1265,18 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
 
       <main className="chat-main">
         <header className="chat-header">
-          <div>
+          {isNarrow ? (
+            <button
+              className="chat-sidebar-icon chat-header-menu"
+              type="button"
+              onClick={toggleSidebar}
+              aria-expanded={drawerOpen}
+              aria-label={st("showSidebar")}
+            >
+              <PanelLeft size={20} />
+            </button>
+          ) : null}
+          <div className="chat-header-title">
             {/* An empty temporary chat already says so in its welcome; the header title returns once it starts. */}
             {isTemporary && isEmptyChat ? null : (
               <h2 className={isTemporary ? "chat-temp-title" : undefined}>

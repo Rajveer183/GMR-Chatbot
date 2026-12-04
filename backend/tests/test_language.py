@@ -433,6 +433,11 @@ class TranslationLayerTests(unittest.TestCase):
         self.assertEqual(L.ascii_digits("काशी में १,३५२,७०२ मीटर"), "काशी में 1,352,702 मीटर")
         self.assertTrue(L.values_preserved("1,352,702 meters", "१३,५२,७०२ मीटर"))  # Indian grouping = same value
 
+    def test_age_bucket_hyphen_is_same_value(self):
+        # 4 Dec: the answer's '0‑7' (U+2011) came back as '0-7' and every such summary was rejected
+        self.assertTrue(L.values_preserved("142,892 are 0‑7 days old, 31‑60 days", "142892 0-7 நாட்கள், 31-60"))
+        self.assertFalse(L.values_preserved("0‑7 days", "0-8 days"))
+
     def test_repeat_translation_is_cached(self):
         calls: list = []
         with mock.patch.object(llm_gateway, "chat_json", fake_translator(calls=calls)):

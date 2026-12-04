@@ -4837,3 +4837,190 @@ html.tc-vt-out::view-transition-new(root) {
 .result-stagger { animation-duration: 240ms; animation-delay: calc(var(--stagger, 0) * 40ms); }
 .chat-response-enter { animation-duration: 240ms; }
 .chat-thread-enter { animation-duration: 200ms; }
+
+/* ==========================================================================
+   Phones and small tablets (<= 900px; NARROW_QUERY in AIWorkspace.tsx).
+   The sidebar becomes a slide-in drawer over the chat, opened from the
+   header's menu button; the chat and composer use the full width.
+   ========================================================================== */
+@media (max-width: 900px) {
+  .chat-app-layout {
+    height: 100dvh;
+  }
+
+  .chat-app-layout.is-narrow {
+    --chat-sidebar-width: 0px;
+    --chat-content-max: 100%;
+  }
+
+  .chat-app-layout.is-narrow .chat-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(300px, 86vw);
+    height: 100dvh;
+    max-height: none;
+    z-index: calc(var(--z-composer) + 10);
+    background: var(--page-bg);
+    box-shadow: 0 0 32px rgba(15, 23, 42, 0.22);
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0s linear 0.22s;
+  }
+
+  .chat-app-layout.is-narrow.drawer-open .chat-sidebar {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.22s ease;
+  }
+
+  .chat-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-composer) + 9);
+    background: rgba(15, 23, 42, 0.4);
+  }
+
+  .chat-header-menu {
+    flex-shrink: 0;
+    margin-left: -6px;
+  }
+
+  .chat-input-bar {
+    left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .chat-header {
+    min-height: 52px;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .chat-header-title {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .chat-header h2,
+  .chat-header p {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chat-header h2 {
+    font-size: 14px;
+  }
+
+  .chat-header p {
+    font-size: 11px;
+  }
+
+  .chat-header-controls {
+    gap: 6px;
+  }
+
+  /* Download keeps its icon; the word goes. */
+  .chat-header-controls .export-menu .summary-audio-btn {
+    padding: 7px 9px;
+  }
+  .chat-header-controls .export-menu .summary-audio-btn span {
+    display: none;
+  }
+
+  .chat-language-select select {
+    max-width: 7.5rem;
+  }
+
+  .chat-messages {
+    padding-top: var(--space-2);
+  }
+
+  .chat-thread {
+    width: 100%;
+    padding: 0 10px;
+  }
+
+  .chat-msg-col.user {
+    max-width: 88%;
+  }
+
+  .chat-assistant-card {
+    padding: 12px;
+    border-radius: var(--radius-md);
+  }
+
+  .chat-summary-text {
+    font-size: 14px;
+  }
+
+  .summary-header-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .summary-header-actions {
+    flex-wrap: wrap;
+  }
+
+  .kpi-grid,
+  .chat-kpi-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+  }
+
+  .chart-card-header {
+    flex-wrap: wrap;
+    padding: 10px 12px 8px;
+  }
+
+  .chat-input-bar {
+    padding: 8px 0 calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .chat-input-inner {
+    width: 100%;
+    padding: 0 10px;
+  }
+
+  .chat-input-shell {
+    padding-left: 14px;
+  }
+
+  /* 16px stops iOS Safari zooming the page when the box gets focus. */
+  .chat-textarea {
+    font-size: 16px;
+  }
+
+  /* The long example question stays on one line instead of making the composer 4 lines tall. */
+  .chat-textarea::placeholder {
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Long table names in warnings wrap inside the card. */
+  .chat-warning-card {
+    overflow-wrap: anywhere;
+  }
+
+  .export-menu-list {
+    min-width: 180px;
+  }
+}
+
+@media (max-width: 380px) {
+  .chat-language-select select {
+    max-width: 6rem;
+    padding-right: 22px;
+  }
+
+  .kpi-grid,
+  .chat-kpi-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
