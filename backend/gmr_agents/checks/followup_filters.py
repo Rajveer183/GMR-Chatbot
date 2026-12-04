@@ -101,7 +101,15 @@ def dropped(prev_sql: str, new_sql: str, followup_type: str | None, message: str
                 or (names_kind and bool(_KIND_COL_RE.search(col))))
 
     problems = []
-    lost = sorted(c for c in _where_columns(prev_sql) if not _mentions(new_sql, c) and not replaced(c))
+    new_dated = any(_TIME_COL_RE.search(c) for c in _where_columns(new_sql))
+
+    def kept(col: str) -> bool:
+        # Some date must still be FILTERED: 4 Dec live, 'Which week was the best?' kept period_start only inside
+        # date_trunc() in the SELECT and lost the 30-day window. Any date column counts (a 'month' alias in one
+        # SQL is period_start in the other).
+        return new_dated if _TIME_COL_RE.search(col) else _mentions(new_sql, col)
+
+    lost = sorted(c for c in _where_columns(prev_sql) if not kept(c) and not replaced(c))
     if lost:
         problems.append(f"this is a follow-up of the previous answer, but its filter on {', '.join(lost)} was "
                         "dropped -- keep every filter of the previous SQL unless the user changed it")

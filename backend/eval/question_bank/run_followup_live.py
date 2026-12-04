@@ -78,7 +78,12 @@ def run(api: str, label: str, only: str | None = None) -> str:
     out = []
     for chain in suite["chains"]:
         sid = _call(api, "post", "/api/sessions", {"session_name": f"[FU {label}] {chain['name']}"}).get("session_id")
-        _call(api, "patch", f"/api/sessions/{sid}", {"folder_id": fid})
+        try:
+            _call(api, "patch", f"/api/sessions/{sid}", {"folder_id": fid})
+        except requests.HTTPError:  # the folder was deleted in the UI mid-run: make it again
+            f = _call(api, "post", "/api/folders", {"name": folder})
+            fid = f.get("folder_id") or f.get("id")
+            _call(api, "patch", f"/api/sessions/{sid}", {"folder_id": fid})
         for i, turn in enumerate(chain["turns"]):
             t0 = time.perf_counter()
             try:
@@ -146,7 +151,10 @@ if __name__ == "__main__":
     ap.add_argument("--api", default="http://127.0.0.1:8001")
     ap.add_argument("--compare", nargs=2)
     ap.add_argument("--only", help="run only chains whose name starts with this")
+    ap.add_argument("--suite", help="another suite file in this folder, e.g. followup_suite2.yaml")
     args = ap.parse_args()
+    if args.suite:
+        SUITE = os.path.join(HERE, args.suite)
     if args.compare:
         compare(*args.compare)
     else:

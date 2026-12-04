@@ -226,6 +226,43 @@ def strip_phrases(text: str, phrases: list[str]) -> str:
     return out
 
 
+_NOT_AVAILABLE_RE = re.compile(r"[^.\n]*\b(?:is|are)\s+not\s+available\s+in\s+the\s+(?:current\s+)?data\b[^.\n]*\.?",
+                               re.I)
+
+
+def not_queried(text: str, used_tables: list[str]) -> str:
+    """'SAT progress, receivables ... are not available in the current data' when the data has them but this
+    answer did not query them (4 Dec live: 'Show me everything about Agra' ran installs / stock / reliability only).
+    Such a sentence becomes '... were not included in this answer -- ask for them separately.' Only when an item
+    it lists names a topic (business_rules keywords) whose main table exists and this answer never read it; 'lot
+    numbers are not available' (no topic) and 'SAT ... not available' after reading the SAT snapshot stay."""
+    from gmr_agents.catalog import business_rules
+
+    used = {t.lower() for t in used_tables or []}
+    topics = business_rules.topics()
+
+    def unread(item: str) -> bool:
+        low = item.lower()
+        named = [t for t in topics.values() if t.get("tables")
+                 and any(re.search(rf"\b{re.escape(k.lower())}\b", low)
+                         for k in map(str, t.get("keywords") or []) if len(k) > 2)]
+        return bool(named) and not any(str(t["tables"][0]).lower() in used for t in named)
+
+    def fix(m: re.Match) -> str:
+        sent = m.group(0)
+        subject = re.split(r"\s+(?:is|are)\s+not\s+available", sent, maxsplit=1, flags=re.I)[0].strip()
+        # A plain list of short topic names, every one unread here: 'the intersection of meters that are both not
+        # exporting and have open complaints is not available' is a different claim and stays.
+        items = [re.sub(r"^(?:the|and|or)\s+", "", i.strip(), flags=re.I) for i in
+                 re.split(r",\s*|\s+and\s+", subject) if i.strip()]
+        if not items or any(len(i.split()) > 4 or not unread(i) for i in items):
+            return sent
+        lead = re.match(r"\s*", sent).group(0)
+        return f"{lead}{subject} were not included in this answer -- ask for them separately."
+
+    return _NOT_AVAILABLE_RE.sub(fix, text)
+
+
 def drop_sentences(text: str, phrases: list[str]) -> str:
     """text without the sentences holding these phrases (unchanged if that would empty it)."""
     if not phrases:

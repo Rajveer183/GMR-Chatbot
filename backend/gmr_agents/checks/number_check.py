@@ -108,7 +108,31 @@ def _allowed(frames: list[pd.DataFrame], extra_text: str, keep_pct: bool) -> set
             if col:
                 allowed.add(sum(col))
                 pairs(col + ([sum(col)] if len(col) > 1 else []))
+        allowed.update(_label_subtotals(df))
     return {abs(v) for v in allowed if math.isfinite(v)}
+
+
+_TOTAL_LABEL = re.compile(r"^\s*(?:total|grand total|all|subtotal)\s*$", re.I)
+
+
+def _label_subtotals(df: pd.DataFrame) -> set[float]:
+    """Zone x category results: each category's total over the zones (and each zone's over the categories) is a
+    plain sum of shown rows that a ROLLUP (zone, category) has no row for. 4 Dec live: 'CONSUMER for 84,858
+    (VARANASI II 41,163, AZAMGARH 31,114, VARANASI I 12,581)' was cut as invented. Only with 2+ label columns; rows
+    labelled Total in any label column are left out (they would be counted twice)."""
+    labels = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    nums = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+    if len(labels) < 2 or not nums or len(df) > 500:
+        return set()
+    body = df[~df[labels].astype(str).apply(lambda s: s.str.match(_TOTAL_LABEL)).any(axis=1)]
+    out: set[float] = set()
+    for lab in labels:
+        for _, grp in body.groupby(lab, dropna=True):
+            for c in nums:
+                v = pd.to_numeric(grp[c], errors="coerce").dropna()
+                if len(v) > 1:
+                    out.add(float(v.sum()))
+    return out
 
 
 def _numbers(text: str) -> list[tuple[float, str]]:
@@ -253,7 +277,14 @@ def repair(text: str, allowed: set[float], frames: list[pd.DataFrame]) -> tuple[
             aside = re.search(r"\s*" + _CLAUSE_SEP + body + r"?" + re.escape(bad) + body
                               + r"(?=" + _CLAUSE_SEP + r"|\.(?:\s|$)|$)", text)
         if aside is not None:
-            text = (text[:aside.start()] + text[aside.end():]).strip()
+            start, end = aside.start(), aside.end()
+            # Never leave half a bracket: 4 Dec live, 'CONSUMER for 87,712 (VARANASI II 41,163, AZAMGARH 31,114, ...)'
+            # lost only 'CONSUMER for 87,712 (VARANASI II 41,163' and read 'AZAMGARH 31,114, VARANASI I 12,581)'.
+            while text[start:end].count("(") > text[start:end].count(")") and text.find(")", end) != -1:
+                end = text.find(")", end) + 1
+            while text[start:end].count(")") > text[start:end].count("(") and ")" in text[start:end]:
+                start = text.index(")", start) + 1  # the bracket belongs to the item before: keep it whole
+            text = (text[:start] + text[end:]).strip()
     left = unsupported(text, allowed)
     if left:
         sentences = re.split(r"(?<=[.!?])\s+", text)

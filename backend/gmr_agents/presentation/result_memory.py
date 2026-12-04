@@ -70,7 +70,85 @@ def _pick_column(values: dict, message: str, prev_q: str) -> str | None:
         best = len(_col_words(scored[0]) & words)
         if best and best > len(_col_words(scored[1]) & words):
             return scored[0]
-    return None
+    # Parts plus their total (consumer / dtr / feeder / total): the message names no part, so it is the total.
+    totals = [c for c in cols if re.fullmatch(r"(?:grand_)?total|overall|all|total_\w+|\w+_total", c, re.I)]
+    return totals[0] if len(totals) == 1 else None
+
+
+_ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5,
+             "5th": 5, "sixth": 6, "6th": 6, "seventh": 7, "7th": 7, "eighth": 8, "8th": 8, "ninth": 9, "9th": 9,
+             "tenth": 10, "10th": 10, "dusra": 2, "doosra": 2, "dusre": 2, "teesra": 3, "tisra": 3, "teesre": 3,
+             "chautha": 4, "paanchva": 5, "दूसरा": 2, "दूसरे": 2, "तीसरा": 3, "तीसरे": 3, "चौथा": 4, "पहला": 1}
+# 'the second one' / '2nd zone' / 'number 3' / 'dusra wala' -- an ordinal pointing at a row as shown.
+_ORDINAL_RE = re.compile(r"(?:\b(?:the\s+)?(" + "|".join(k for k in _ORDINALS if k.isascii()) + r")\b\s*"
+                         r"(?:one|ones|wala|wali|vala|item|row|place|entry|zone|project|circle|division|feeder|"
+                         r"warehouse|oem|month|week|day)?\b|\b(?:number|no\.?|#)\s*(\d{1,2})\b|("
+                         + "|".join(k for k in _ORDINALS if not k.isascii()) + "))", re.I)
+# 'best' / 'worst' follow the measure's direction: more installations is better, more pending SAT is worse. Only
+# when the column / question says which (both or neither: the pipeline answers).
+_UP_GOOD_RE = re.compile(r"install|collect|revenue|complet|done|achiev|progress|coverage|accura|commission|"
+                         r"resolv|closed|success|sat_?pass|recover|billed|paid", re.I)
+_UP_BAD_RE = re.compile(r"pending|loss|defect|fail|complain|outage|overdue|violat|tamper|ageing|aging|backlog|"
+                        r"delay|fault|error|stock_?out|open|interrupt|unbilled|arrear|due|non_?sat|gap|short", re.I)
+
+
+def _best_direction(text: str, col: str, prev_q: str) -> str | None:
+    """'max' / 'min' for best / worst over this column, or None when the direction is not clear."""
+    if not re.search(r"\b(?:best|worst)\b", text, re.I) or re.search(
+            r"\b(?:better|worse|good|bad|perform\w*|reliable|efficient)\b", text, re.I):
+        return None
+    about = f"{col} {prev_q}"
+    good, bad = bool(_UP_GOOD_RE.search(about)), bool(_UP_BAD_RE.search(about))
+    if good == bad:
+        return None
+    if bad and not re.search(r"pct|percent|rate|ratio|share|%", col, re.I):
+        return None  # fewest pending / complaints is often just the smallest place: a judgement, not a pick
+    up = "max" if good else "min"
+    return up if re.search(r"\bbest\b", text, re.I) else ("min" if up == "max" else "max")
+
+
+def _ordinal(text: str) -> int | None:
+    m = _ORDINAL_RE.search(text)
+    if not m:
+        return None
+    word = (m.group(1) or m.group(3) or "").lower()
+    n = _ORDINALS.get(word) if word else int(m.group(2))
+    return n if n and n >= 1 else None
+
+
+def _ordinal_answer(text: str, n: int, latest: dict, ctx: dict, places) -> dict | None:
+    """'What about the second one?' = the n-th row of the answer just shown, as it was ordered there."""
+    ranks = ctx.get("ranks") or {}
+    values = ranks.get("values") or {}
+    key_col = str(ranks.get("label") or "")
+    if not values or not key_col:
+        return None
+    level = _named_level(text)
+    if level and not re.search(rf"\b(?:{_LEVEL_WORDS[level]})", key_col.replace("_", " "), re.I):
+        return None
+    order = list(next(iter(values.values())))  # the result's row order (Total left out)
+    if n > len(order):
+        return None
+    item = order[n - 1]
+    unit_level = _label(key_col) or "item"
+    parts = [f"{_label(c)} {_fmt(v[item], c)}" for c, v in values.items() if item in v]
+    if not parts:
+        return None
+    prev_q = str(latest.get("resolved_question") or latest.get("question") or "")
+    about = re.sub(r"[\s?.]*$", "", prev_q)
+    nth = next((k for k, v in _ORDINALS.items() if v == n and k.isascii() and not k[0].isdigit()), f"#{n}")
+    summary = (f"{item} is {nth} in the previous answer: {'; '.join(parts)}.\n\n"
+               f"These figures are from the previous answer ({about}).")
+    rows = [{unit_level: item, **{_label(c): v[item] for c, v in values.items() if item in v}}]
+    table = {"id": "result_memory", "title": f"{item} ({nth} {unit_level})", "heading": None,
+             "columns": list(rows[0]), "rows": rows, "page": 1, "page_size": 1, "total_rows": 1,
+             "has_next": False, "has_previous": False}
+    context = {**{k: v for k, v in ctx.items() if k not in ("codes", "tied_top", "kpis")},
+               "keys": [item], "key_column": key_col, "kpis": [f"{nth} {unit_level}: {item}"],
+               "singled_out": item, "memory_of": about}
+    return {"summary": summary, "tables": [table], "kpis": [], "resolved_question": f"{about} -- the {nth} "
+            f"{unit_level} shown ({item})", "context": {k: v for k, v in context.items() if v is not None},
+            "picked": [item], "column": None, "followup_type": "CONTINUE"}
 
 
 def answer(message: str, prior_turns: list[dict] | None, places: dict[str, str] | None = None) -> dict | None:
@@ -79,16 +157,23 @@ def answer(message: str, prior_turns: list[dict] | None, places: dict[str, str] 
         return None
     text = CS.normalize(message)
     label = CS.classify(message, prior_turns, places)
-    if label["type"] != "CONTINUE" or CS._WHY_RE.search(text) or _METRIC_DEPENDENT_RE.search(text):
+    if label["type"] != "CONTINUE" or CS._WHY_RE.search(text):
         return None
+    if len(text.split()) > 10:
+        return None
+    nth = _ordinal(message) or _ordinal(text)
     want_max, want_min = bool(_MAX_RE.search(text)), bool(_MIN_RE.search(text))
-    if want_max == want_min or len(text.split()) > 10:
+    best = None
+    if nth is None and _METRIC_DEPENDENT_RE.search(text):
+        best = "pending"  # decided once the column is known (_best_direction)
+    elif nth is None and want_max == want_min:
         return None
     latest = prior_turns[-1]
     ctx = latest.get("context") or {}
     ranks = ctx.get("ranks") or {}
     values = ranks.get("values") or {}
-    if not values or not ctx.get("complete") or CS.latest_data_turn(prior_turns) is not latest:
+    # An ordinal reads the rows as shown (a LIMIT-cut top 5 still has its 2nd row); a highest / lowest needs them all.
+    if not values or not (ctx.get("complete") or nth) or CS.latest_data_turn(prior_turns) is not latest:
         return None
     enc = query_encoder.encode(text)
     if any(enc.get(k) for k in ("relative_period", "months", "years", "dates", "breakdown_by", "projects", "oems",
@@ -97,6 +182,8 @@ def answer(message: str, prior_turns: list[dict] | None, places: dict[str, str] 
     prev_q = str(latest.get("resolved_question") or latest.get("question") or "")
     if CS._measures(text) - CS._measures(prev_q):
         return None
+    if nth is not None:
+        return _ordinal_answer(text, nth, latest, ctx, places)
     key_col = str(ranks.get("label") or "")
     level = _named_level(text)
     if level and not re.search(rf"\b(?:{_LEVEL_WORDS[level]})", key_col.replace("_", " "), re.I):
@@ -104,6 +191,11 @@ def answer(message: str, prior_turns: list[dict] | None, places: dict[str, str] 
     col = _pick_column(values, text, prev_q)
     if col is None:
         return None
+    if best is not None:
+        way = _best_direction(text, col, prev_q)
+        if way is None:
+            return None  # 'most reliable OEM' = the LOWEST defect rate: direction unclear here, the pipeline answers
+        want_max, want_min = way == "max", way == "min"
     every = {k: float(v) for k, v in values[col].items()}
     # 'Unmapped' / 'No hierarchy' buckets are not a place: left out of the pick, as SQL place rankings do
     # (entity_check 'ranks real places only'), and named with their value so nothing is hidden.

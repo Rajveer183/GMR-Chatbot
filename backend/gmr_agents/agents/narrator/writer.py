@@ -88,6 +88,22 @@ def _bracket_partial_months(text: str, spans: dict[str, str] | None) -> str:
     return text
 
 
+def _names_period(text: str) -> bool:
+    """The question (or its resolved follow-up form) names a period: 'last month', 'this week', 'in October'."""
+    from gmr_agents.resolvers import query_encoder
+    enc = query_encoder.encode(text)
+    # 'so far' / 'till date' / 'today' / 'now' agree with a snapshot (cumulative / as on now): not a period it lacks.
+    rel = [p for p in enc.get("relative_period") or []
+           if not re.search(r"so far|till date|to date|all[- ]time|overall|lifetime|today|now|current|latest", p, re.I)]
+    return bool(rel or enc.get("months") or enc.get("dates"))
+
+
+def _filters_a_date(sql: str) -> bool:
+    """The SQL applies the period itself (open tickets' raised_month = October): the snapshot note does not fit."""
+    from gmr_agents.checks import followup_filters
+    return any(followup_filters._TIME_COL_RE.search(c) for c in followup_filters._where_columns(sql))
+
+
 def _has_period_column(df) -> bool:
     return df is not None and hasattr(df, "columns") and any(_PERIOD_COL_RE.search(str(c)) for c in df.columns)
 
@@ -118,6 +134,15 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         parts.append("DATA NOTE: every table used is a CURRENT snapshot (latest refresh); it keeps no day-by-day "
                      "history, so the date in the question could not be applied. Say this in the first sentence "
                      "and give the figure as on the latest refresh.")
+    elif tables and all(t.endswith("_snapshot") for t in tables) and not _CHANGE_ASK_RE.search(state["question"]) \
+            and not _SERIES_ASK_RE.search(state["question"]) and not _has_period_column(result.get("result")) \
+            and _names_period(f"{state['question']} {triage['question']}") \
+            and not _filters_a_date(plan.get("sql") or ""):
+        # 4 Dec live: 'Same for eligible pending SAT' after a last-month installs breakdown was resolved with 'last
+        # month' and answered 'Kashi had 99,219 eligible pending SAT meters last month' -- today's snapshot figure.
+        parts.append("DATA NOTE: every table used is a CURRENT snapshot (latest refresh) with no history, so the "
+                     "period in the question was not applied. Give the figures as on the latest refresh and never "
+                     "describe them as that period's values.")
     elif tables and all(t.endswith("_snapshot") for t in tables) and _CHANGE_ASK_RE.search(state["question"]) \
             and not _has_period_column(result.get("result")):
         # 16 Nov: 'which divisions are contributing most to the increase in pending installations?' listed today's
@@ -439,6 +464,14 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         # The English question too: 'ਪਿਛਲੇ ਮਹੀਨੇ' (last month) never matched the English period words.
         rest = _ALL_TIME_LEAD_RE.sub("", summary, count=1)
         summary = rest[:1].upper() + rest[1:]
+    elif _PERIOD_RE.search(f"{state['question']} {triage['question']}") and re.match(r"\s*Assuming you mean", summary,
+                                                                                     re.I):
+        # '(all time)' inside the lead, not at its end: 'Assuming you mean installed meters (all time) in Kashi, ...
+        # in the last 30 days' (4 Dec live) -- the bracket goes, the rest of the lead stays.
+        lead_end = re.search(r"[,;:.]", summary)
+        cut = lead_end.start() if lead_end else len(summary)
+        lead = re.sub(r"\s*\(\s*all[- ]time\s*\)|,?\s*\ball[- ]time\b", "", summary[:cut], flags=re.I)
+        summary = lead + summary[cut:]
     # Pipeline words ('RESULT contains 200 rows ...') rewritten, and causes the answer was never given dropped
     # (checks/wording_check.py; code only).
     # A failure here must never cost the answer (12 Nov: a float cell crashed vocabulary() -> 'Something went wrong').
@@ -448,6 +481,7 @@ def _write_answer(state: dict, triage: dict, plan: dict, result: dict, extras: l
         vocab = wording_check.vocabulary(frames, given)
         causes = wording_check.unsupported_causes(cleaned, vocab)
         cleaned = wording_check.drop_sentences(cleaned, causes)
+        cleaned = wording_check.not_queried(cleaned, plan.get("tables") or [])
         # A share named against a base RESULT never had ('87.68% of eligible' with no eligible column): cut.
         bases = wording_check.unsupported_bases(cleaned, frames, f"{state['question']} {triage['question']}")
         cleaned = wording_check.strip_phrases(cleaned, bases)

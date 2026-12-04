@@ -1,0 +1,34 @@
+# Follow-up suite 2 (4 Dec 2026): patterns suite 1 does not cover -- corrections, exclusions, ordinals,
+# time-window shifts, Hindi script, returning to an earlier topic. Same fields as followup_suite.yaml.
+#   python eval/question_bank/run_followup_live.py --suite followup_suite2.yaml --label s2
+
+chains:
+  - name: "S1 correction"
+    turns:
+      - {q: "How many meters were installed in Kashi last month?", type: NEW_TOPIC, must: ["kashi", "install"]}
+      - {q: "Sorry, I meant Triveni", type: REFINE, must: ["triveni", "install"], must_not: ["kashi"]}
+      - {q: "No, the month before that", type: REFINE, must: ["triveni", "install"], must_not: ["kashi"]}
+
+  - name: "S2 exclude + share"
+    turns:
+      - {q: "Show meter installations by project this month", type: NEW_TOPIC, must: ["install", "project"]}
+      - {q: "Exclude Agra", type: REFINE, must: ["install", "agra"]}
+      - {q: "Show each as a percentage of the total", type: CONTINUE, must: ["install", "%|percent|share|100"]}
+
+  - name: "S3 ordinal + related"
+    turns:
+      - {q: "Top 5 zones by eligible pending SAT meters", type: NEW_TOPIC, must: ["sat", "zone"]}
+      - {q: "What about the second one?", type: CONTINUE, no_sql: true, must: ["sat"]}
+      - {q: "How many meters were installed in that zone last month?", type: RELATED, must: ["install", "zone"]}
+
+  - name: "S4 Hindi script"
+    turns:
+      - {q: "आगरा में पिछले महीने कितने मीटर लगे?", type: NEW_TOPIC, must: ["agra", "install"]}
+      - {q: "और काशी में?", type: REFINE, must: ["kashi", "install"], must_not: ["agra"]}
+      - {q: "दोनों की तुलना करो", type: COMPARISON, must: ["kashi", "agra"]}
+
+  - name: "S5 time shift + back to topic"
+    turns:
+      - {q: "Daily meter installations in Kashi for the last 7 days", type: NEW_TOPIC, must: ["kashi", "install"]}
+      - {q: "Same for the last 30 days, week wise", type: REFINE, must: ["kashi", "install", "week"]}
+      - {q: "Which week was the best?", type: CONTINUE, no_sql: true, must: ["install"]}

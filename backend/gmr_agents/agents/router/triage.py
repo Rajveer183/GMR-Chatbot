@@ -990,6 +990,14 @@ def _content_words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z%]+", str(text).lower()) if w not in _FRAME_WORDS and len(w) > 1}
 
 
+def _stems(words: set[str]) -> set[str]:
+    """Word stems for the carried-measure test: 'installed' / 'installations' / 'installs' are one measure. 4 Dec
+    live: 'Which week was the best?' after '... meters installed week wise in the last 30 days' resolved as 'highest
+    meter installations', which did not share the word 'installed' -- a second triage call ran, kept the 30 days,
+    and was thrown away for the same reason (the answer was the best week ever)."""
+    return {re.sub(r"(?:ations?|ation|ings?|ed|es|s)$", "", w) or w for w in words}
+
+
 def fix_measure(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
     """A message with no measure of its own ('provide a comparison between all 3 projects',
     'zone wise', 'monthly trend') continues the LATEST turn's measure. Seen live: after
@@ -1012,11 +1020,11 @@ def fix_measure(state: dict, triage: dict, prior_turns: list[dict] | None) -> bo
     latest = latest_data_turn(prior_turns)
     latest_q = str(latest.get("resolved_question") or latest.get("question") or "")
     measure = _content_words(latest_q) - places
-    if not measure or measure & _content_words(triage["question"]):
-        return False  # nothing to carry, or already carried
+    if not measure or _stems(measure) & _stems(_content_words(triage["question"])):
+        return False  # nothing to carry, or already carried ('installed' is carried by 'installations')
     hinted = {**state, "question": f"{state['question']} (follow-up: same measure as the latest question -- {latest_q})"}
     again = _triage(hinted, prior_turns)
-    if not again or not (measure & _content_words(again["question"])):
+    if not again or not (_stems(measure) & _stems(_content_words(again["question"]))):
         return False
     _step(state, "measure", time.perf_counter(), was=triage["question"][:140], now=again["question"][:140])
     # The domain goes with the topics / tables it was decided with. 10 Nov retest: 'only DT' kept the first
@@ -1391,6 +1399,77 @@ def carry_singled_out(state: dict, triage: dict, prior_turns: list[dict] | None)
     return True
 
 
+# The message names a period of its own (or lifts it): nothing is carried. Grain words ('which week / day / month')
+# are not a period -- 'Which week was the best?' asks within the weeks just shown.
+_OWN_PERIOD_WORDS_RE = re.compile(
+    r"\b(?:today|yesterday|ago|since|till|until|upto|before|after|previous|earlier|last|past|this|next|current|"
+    r"ytd|mtd|fy|quarter|q[1-4]|20\d\d|jan\w*|feb\w*|mar(?:ch)?|apr\w*|may|june?|july?|aug\w*|sept?\w*|oct\w*|"
+    r"nov\w*|dec(?:ember)?|all[- ]time|ever|overall|lifetime|so far|till date|kal|aaj|pichh\w*|agle|is (?:mahine|"
+    r"hafte|saal))\b|कल|आज|पिछल|इस (?:महीने|हफ्ते|साल)|अगल", re.I)
+_CARRY_PERIOD_TYPES = {"CONTINUE", "REFINE", "DRILL_DOWN", "ROLL_UP"}
+
+
+def carry_period(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
+    """A follow-up about the answer just shown keeps its period when the user names none. 4 Dec live: 'Which week
+    was the best?' after '... week wise in the last 30 days in Kashi' was resolved without the 30 days and answered
+    with the best week ever (15-01-26, 35,559). The previous question's relative period ('last 30 days', 'this
+    month') or its one named month is added by code -- only when the resolved question has no period at all."""
+    if not config.FOLLOWUP_STATE or triage["kind"] != "data" or not prior_turns:
+        return False
+    if state.get("followup_type") not in _CARRY_PERIOD_TYPES:
+        return False
+    from gmr_agents.resolvers import conversation_state
+    asked = conversation_state.normalize(state["question"])
+    if _OWN_PERIOD_WORDS_RE.search(asked) or _OWN_PERIOD_WORDS_RE.search(state["question"]) \
+            or conversation_state._WHY_RE.search(asked):
+        return False  # a period of its own, or a why (the investigation picks its own periods)
+    latest = latest_data_turn(prior_turns)
+    prev_sql = str((latest.get("context") or {}).get("sql") or "").lower()
+    if prev_sql and not any(re.search(rf"\b{re.escape(t.lower())}\b", prev_sql) for t in triage.get("tables") or []):
+        return False  # another table = another measure (a stock count is not 'installed last month')
+    have = query_encoder.encode(triage["question"])
+    if any(have.get(k) for k in ("relative_period", "months", "years", "dates")) \
+            or _OWN_PERIOD_WORDS_RE.search(triage["question"]):
+        return False
+    latest_q = str(latest.get("resolved_question") or latest.get("question") or "")
+    enc = query_encoder.encode(latest_q)
+    rel, months, years = enc.get("relative_period") or [], enc.get("months") or [], enc.get("years") or []
+    if len(rel) == 1 and not months:
+        # 'last month' stays the calendar month ('in the last month' would read as a rolling 30 days)
+        phrase = f"in the {rel[0]}" if re.search(r"\d", rel[0]) else rel[0]
+    elif not rel and len(months) == 1 and len(years) <= 1:
+        phrase = f"in {months[0].capitalize()}" + (f" {years[0]}" if years else "")
+    else:
+        return False
+    triage["question"] = re.sub(r"[\s?.]*$", "", triage["question"]) + f" {phrase} (same period as the previous answer)?"
+    triage["followup"] = True
+    _step(state, "period_carry", time.perf_counter(), carried=phrase)
+    return True
+
+
+_ASSUME_FILLER = set("assuming you mean i we the a an of in for by and or with as to on at all time total number "
+                     "count meters meter figure figures data value values".split())
+
+
+def drop_known_assumption(state: dict, triage: dict, prior_turns: list[dict] | None) -> bool:
+    """A follow-up's 'Assuming you mean installed meters' when the chat is already on installed meters: the user
+    named no measure, the previous answer fixed it, so the guess is noise ('Sorry, I meant Triveni' -> 'Assuming
+    you mean installed meters, 24,403 ...', 4 Dec live). Dropped only when every word of the assumption is in the
+    previous question or the resolved one (word stems); a real new guess stays."""
+    assumption = str(triage.get("assumption") or "")
+    if not assumption or triage["kind"] != "data" or not prior_turns or not triage.get("followup"):
+        return False
+    latest = latest_data_turn(prior_turns)
+    known = _stems(set(re.findall(r"[a-z%]+", f"{latest.get('resolved_question') or ''} {latest.get('question') or ''}"
+                                               f" {triage['question']}".lower())))
+    words = _stems({w for w in re.findall(r"[a-z%]+", assumption.lower()) if w not in _ASSUME_FILLER})
+    if not words or not words <= known:
+        return False
+    triage["assumption"] = ""
+    _step(state, "assumption", time.perf_counter(), dropped=assumption[:120])
+    return True
+
+
 def _detail_drilldown(latest: dict) -> str:
     """'in detail' with no level named = one place level below the latest answer's grouping, plus the other
     splits. 18 Nov: 'in detail, as much detail as you can provide' after a project-wise answer re-ran the same
@@ -1427,6 +1506,8 @@ def fix_question(state: dict, triage: dict, prior_turns: list[dict] | None) -> b
     changed = carry_change_periods(state, triage, prior_turns) or changed
     changed = keep_pronoun_subject(state, triage, prior_turns) or changed
     changed = carry_singled_out(state, triage, prior_turns) or changed
+    changed = carry_period(state, triage, prior_turns) or changed
+    changed = drop_known_assumption(state, triage, prior_turns) or changed
     if triage["kind"] == "data" and festivals.resolve(state["question"]):
         # 'since Diwali': the festival's date pinned by code (resolvers/festivals.py) -- the resolved question
         # often keeps the name only, or the model's guess of the wrong year.

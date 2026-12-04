@@ -1,0 +1,32 @@
+# Follow-up suite 3 (4 Dec 2026): hard chains -- multi-table, confusing references, detailed breakdowns, topic
+# switching and coming back. Same fields as followup_suite.yaml.
+#   python eval/question_bank/run_followup_live.py --suite followup_suite3.yaml --label s3
+
+chains:
+  - name: "H1 multi-table + switch + return"
+    turns:
+      - {q: "Compare SAT completion % and meter installations by project for last month", type: NEW_TOPIC,
+         must: ["sat", "install", "project"]}
+      - {q: "Which project is lagging on both?", type: CONTINUE, must: ["sat|install"]}
+      - {q: "Now show open O&M complaints in that project by zone", type: RELATED, must: ["complain|ticket", "zone"]}
+      - {q: "Go back to SAT for that project, zone wise", type: RELATED, must: ["sat", "zone"],
+         must_not: ["complain|ticket"]}
+
+  - name: "H2 detailed + measure switch"
+    turns:
+      - {q: "Give me a detailed breakdown of Kashi installations last month by zone and meter category", type: NEW_TOPIC,
+         must: ["kashi", "zone", "install"]}
+      - {q: "Same for eligible pending SAT", type: RELATED, must: ["kashi", "sat", "zone"]}
+      - {q: "Which zone has the most pending SAT compared to what it installed?", type: CONTINUE,
+         must: ["kashi", "sat"]}
+
+  - name: "H3 rapid topic switch"
+    turns:
+      - {q: "Meter stock by warehouse", type: NEW_TOPIC, must: ["stock|warehouse"]}
+      - {q: "What's the feeder loss in Triveni?", type: NEW_TOPIC, must: ["loss", "triveni"], must_not: ["warehouse"]}
+      - {q: "Back to the stock -- only Agra warehouses", type: RELATED, must: ["stock|warehouse", "agra"],
+         must_not: ["loss"]}
+
+  - name: "H4 vague broad"
+    turns:
+      - {q: "Show me everything about Agra", type: NEW_TOPIC, must: ["agra"]}

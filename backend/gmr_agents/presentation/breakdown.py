@@ -256,7 +256,7 @@ def lay_out(summary: str, df: pd.DataFrame | None, labels: dict | None = None, s
     the result is not a breakdown, the question asks for one item, or the summary already has bullets / a table."""
     from gmr_agents.checks.format_check import sentences
 
-    text = str(summary or "").strip()
+    text = concise.unnumber_inline(str(summary or "").strip(), keep_numbers=False)
     if not text or "|" in text or "`" in text or _ONE_ITEM_ASK_RE.match(question or ""):
         return summary
     if re.search(r"^\s*(?:[•\-*]|\d{1,2}[.)])\s", text, re.M):

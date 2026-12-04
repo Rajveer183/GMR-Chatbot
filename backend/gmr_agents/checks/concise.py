@@ -477,10 +477,32 @@ def _space_leads(text: str) -> str:
     return "\n".join(out)
 
 
+_INLINE_NO_RE = re.compile(r"(?:(?<=^)|(?<=[\s:;,(]))(\d{1,2})[.)]\s+(?=[^\d\s])")
+
+
+def unnumber_inline(text: str, keep_numbers: bool = True) -> str:
+    """'Top 5 zones: 1. PRAYAGRAJ II – 69,295, 2. MIRZAPUR – 49,757, 3. ...' on ONE line: the '1.' / '2.' markers
+    are cut. The sentence splitter ended a sentence at each 'N.', and the layout came out as 'Top 5 zones ...: 1.'
+    over the bullets, then 'PRAYAGRAJ II – 69,295 meters, 2.' (4 Dec live). Only a run 1, 2, 3 ... (3+) inside one
+    line; real numbered lines, decimals and a lone '2.' are left alone. No figure changes."""
+    out = []
+    for line in str(text or "").split("\n"):
+        marks = list(_INLINE_NO_RE.finditer(line))
+        nums = [int(m.group(1)) for m in marks]
+        if len(nums) >= 3 and nums == list(range(1, len(nums) + 1)) and marks[0].start() > 0 \
+                and any(m.group(0)[len(m.group(1))] == "." for m in marks):
+            # '1. X, 2. Y' -> '1) X 2) Y': the form _inline_list lays out as one numbered line per item.
+            for m in reversed(marks):
+                head = re.sub(r"[,;]\s*$", " ", line[:m.start()])
+                line = head + (f"{m.group(1)}) " if keep_numbers else "") + line[m.end():]
+        out.append(line)
+    return "\n".join(out)
+
+
 def layout(text: str) -> str:
     # The one-block path bullets every later sentence, so a lead-in glued to the first place ('• Zone‑wise: ETAH
     # 62,694 ...', 3 Dec live) is only visible after it -- split it there too.
-    return _space_leads(_split_bullet_lead(_layout(text)))
+    return _space_leads(_split_bullet_lead(_layout(unnumber_inline(text))))
 
 
 def _layout(text: str) -> str:

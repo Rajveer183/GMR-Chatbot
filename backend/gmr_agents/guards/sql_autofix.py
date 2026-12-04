@@ -608,6 +608,35 @@ def sat_split_rebuild(question: str, sql: str) -> str:
     return new
 
 
+_SUBSTR_LIKE_RE = re.compile(r"((?:\b(?:lower|upper)\s*\(\s*)?(?:\w+\.)?\w+\s*\)?)\s+(i?like)\s+'%([a-z][a-z ]{1,30})%'",
+                             re.I)
+
+
+def place_substring_like(sql: str, names=None) -> str:
+    """LIKE '%agra%' on a name column also matches PrayAGRAj (4 Dec live: 'only Agra warehouses' listed
+    Prayagraj_HW and headlined 33,714 of a 68,933 total). When the pattern is a place name found INSIDE another
+    known place name, it is matched at a word start only (start, or after a space / '_' / '-' / '('). Same rows
+    otherwise; both Postgres and Athena take LIKE ... ESCAPE."""
+    if "like" not in sql.lower():
+        return sql
+    if names is None:
+        from gmr_agents.execution import hierarchy
+        names = hierarchy.place_names()
+    words = {w for n in names for w in re.findall(r"[a-z]+", str(n).lower())}
+
+    def inside_other(value: str) -> bool:
+        return any(value in w and not w.startswith(value) for w in words if w != value)
+
+    def repl(m: re.Match) -> str:
+        col, op, value = m.group(1), m.group(2), m.group(3).lower().strip()
+        if value not in words or not inside_other(value):
+            return m.group(0)
+        alts = [f"'{value}%'", f"'% {value}%'", f"'%\\_{value}%' ESCAPE '\\'", f"'%-{value}%'", f"'%({value}%'"]
+        return "(" + " OR ".join(f"{col} {op} {a}" for a in alts) + ")"
+
+    return _SUBSTR_LIKE_RE.sub(repl, sql)
+
+
 def fix(question: str, sql: str, catalog=None) -> str:
     """The SQL with every mechanical fix applied (unchanged when none applies). Never raises."""
     if not sql:
@@ -617,7 +646,7 @@ def fix(question: str, sql: str, catalog=None) -> str:
                  default_month_one_value, lambda s: technical_latest_month(s, catalog),
                  lambda s: unmapped_place_ranking(question or "", s),
                  lambda s: sat_split_rebuild(question or "", s),
-                 lambda s: sat_sort_by_asked_metric(question or "", s)):
+                 lambda s: sat_sort_by_asked_metric(question or "", s), place_substring_like):
         try:
             sql = step(sql)
         except Exception:

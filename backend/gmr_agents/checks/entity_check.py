@@ -2121,6 +2121,7 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
     problems += _receivables_month_problems(low)
     problems += _entity_grain_problems(asked.get("breakdown_by") or [], low, cols)
     problems += _all_projects_problems(asked_words or "", low)
+    problems += _placeless_table_problems(question, asked_words or "", low)
     if re.search(r"\brollup\s*\(", low) and re.search(r"\bsum\s*\(\s*sum\s*\([^)]*\)\s*\)\s*over\s*\(\s*\)", low):
         # 18 Nov: 'in detail' -> share_pct = SUM(x) * 100 / SUM(SUM(x)) OVER () with GROUP BY ROLLUP: the window adds
         # the Total and subtotal rows too, so every share came out a fraction of the truth ('33.33%' for the Total).
@@ -2128,6 +2129,26 @@ def check(question: str, sql_texts: list[str], columns: set[str] | None = None, 
                         "subtotal rows, so every share is wrong -- drop the share column (shares are computed "
                         "afterwards from the Total row)")
     return problems
+
+
+# Whole-programme headline rows with no place column: any place named makes their figures wrong for it.
+_NO_PLACE_TABLES = ("gold_dashboard_stats_snapshot",)
+
+
+def _placeless_table_problems(question: str, asked: str, low: str) -> list[str]:
+    """4 Dec live: 'Show me everything about Agra' read gold_dashboard_stats_snapshot (all projects: 4,410,624
+    installs) beside three Agra-filtered queries and showed it as Agra's (Agra = 1,680,351). The other queries'
+    Agra filter let the place check pass."""
+    used = [t for t in _NO_PLACE_TABLES if t in low]
+    if not used:
+        return []
+    named = _named(question, _PROJECTS) | (_named(asked, _PROJECTS) if asked else set())
+    if not named or len(named) == len(_PROJECTS):
+        return []
+    return [f"{used[0]} is the whole programme's headline row (no project column), so its figures are NOT "
+            f"{', '.join(sorted(n.title() for n in named))}'s -- read the per-project tables filtered to it instead "
+            "(installations: gold_mi_installation_day_agg; SAT: gold_mi_sat_invoice_snapshot; stock: "
+            "gold_inventory_unutilized_stock_snapshot)"]
 
 
 # One row per meter / DT / feeder / consumer. 18 Nov: 'give me meter wise breakdown' (resolved '... meter-wise')

@@ -546,6 +546,24 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ filters }) => {
     init();
   }, []);
 
+  // Chats made outside this tab (another tab, a test run through the API) show up when the user comes back to
+  // the page: the history and folders are re-read on focus / tab visible, at most once per 15 s (the list is a few
+  // MB, so no polling).
+  const lastListRefreshRef = useRef(0);
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || Date.now() - lastListRefreshRef.current < 15000) return;
+      lastListRefreshRef.current = Date.now();
+      Promise.all([loadFolders(), loadSessions()]).catch((err) => console.error("[ui] list refresh failed:", err));
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
   useEffect(() => {
     // A temporary chat is never reopened after a reload, so it is not remembered.
     const temp = !!activeSession?.session_id && activeSession.session_id === tempSessionRef.current;
